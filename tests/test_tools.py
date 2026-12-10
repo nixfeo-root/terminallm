@@ -1,4 +1,5 @@
 import os
+import sys
 
 import pytest
 
@@ -9,7 +10,7 @@ from terminallm.tools import (
 
 @pytest.fixture
 def box(tmp_path):
-    (tmp_path / "a.py").write_text("x = 1\ny = 2\nx = 1\n")
+    (tmp_path / "a.py").write_bytes(b"x = 1\ny = 2\nx = 1\n")
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "b.txt").write_text("hello world\n")
     (tmp_path / "node_modules").mkdir()
@@ -30,7 +31,10 @@ def test_paths_outside_workdir_are_refused(box, raw):
 def test_symlink_escaping_workdir_is_refused(box, tmp_path_factory):
     outside = tmp_path_factory.mktemp("outside") / "secret.txt"
     outside.write_text("top secret")
-    os.symlink(outside, box.workdir / "link.txt")
+    try:
+        os.symlink(outside, box.workdir / "link.txt")
+    except OSError:
+        pytest.skip("symbolic links are not permitted for this user (Windows without developer mode)")
     text, is_error = box.dispatch("read_file", {"path": "link.txt"})
     assert is_error and "top secret" not in text
     text, _ = box.dispatch("search_files", {"pattern": "secret"})
@@ -84,6 +88,23 @@ def test_edit_file_unique_replacement(box):
     text, is_error = box.dispatch("edit_file", {"path": "a.py", "old_string": "y = 2", "new_string": "y = 3"})
     assert not is_error, text
     assert (box.workdir / "a.py").read_text() == "x = 1\ny = 3\nx = 1\n"
+
+
+def test_edit_and_write_keep_line_endings(box):
+    crlf = box.workdir / "win.txt"
+    crlf.write_bytes(b"one\r\ntwo\r\nthree\r\n")
+    # The model only ever sees "\n": a multi-line match must still work, and stay CRLF.
+    text, is_error = box.dispatch("edit_file", {"path": "win.txt", "old_string": "one\ntwo", "new_string": "1\n2\n2b"})
+    assert not is_error, text
+    assert crlf.read_bytes() == b"1\r\n2\r\n2b\r\nthree\r\n"
+
+    lf = box.workdir / "unix.txt"
+    lf.write_bytes(b"one\ntwo\n")
+    box.dispatch("edit_file", {"path": "unix.txt", "old_string": "two", "new_string": "2"})
+    assert lf.read_bytes() == b"one\n2\n"
+
+    box.dispatch("write_file", {"path": "new.txt", "content": "a\nb\n"})
+    assert (box.workdir / "new.txt").read_bytes() == b"a\nb\n"      # never translated, on any system
 
 
 def test_edit_file_ambiguous_or_missing(box):
@@ -155,7 +176,10 @@ def test_always_for_one_shell_prefix_does_not_cover_others(tmp_path):
 
 
 def test_run_shell_output_exit_code_and_timeout(box):
-    text, is_error = box.dispatch("run_shell", {"command": "echo out; echo err >&2; exit 3"})
+    # Through the Python interpreter, so the same commands work in sh and in cmd.exe.
+    py = f'"{sys.executable}" -c'
+    script = "import sys; print('out'); print('err', file=sys.stderr); sys.exit(3)"
+    text, is_error = box.dispatch("run_shell", {"command": f'{py} "{script}"'})
     assert not is_error and "out" in text and "[stderr]" in text and "[exit code: 3]" in text
-    text, is_error = box.dispatch("run_shell", {"command": "sleep 5", "timeout": 1})
+    text, is_error = box.dispatch("run_shell", {"command": f'{py} "import time; time.sleep(5)"', "timeout": 1})
     assert is_error and "timed out" in text

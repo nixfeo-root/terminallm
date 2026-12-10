@@ -1,5 +1,6 @@
 """Saved permissions, plan mode, task list, images, web fetch and sub-agents."""
 
+import os
 import http.server
 import threading
 
@@ -279,3 +280,11 @@ def test_non_interactive_denial_names_the_terminallm_option(tmp_path):
     text, is_error = box.dispatch("run_shell", {"command": "rm notes.txt"})
     assert is_error and text.startswith("Error: Denied")
     assert "start terminallm" in text and "adding --yes to a command changes nothing" in text
+
+
+def test_system_prompt_names_the_shell(tmp_path):
+    from terminallm.skills import shell_name
+
+    prompt = build_system_prompt(workdir=tmp_path, tools_enabled=True)
+    assert f"- Shell commands run through: {shell_name()}" in prompt
+    assert ("cmd.exe" in shell_name()) == (os.name == "nt")
