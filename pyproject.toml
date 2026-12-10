@@ -8,6 +8,7 @@ dynamic = ["version"]
 description = "Agent CLI for Amazon Bedrock: work on local folders with tools, skills and memory"
 readme = "README.md"
 license = "MIT"
+authors = [{ name = "Nixfeo" }]
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 keywords = ["aws", "bedrock", "agent", "cli", "ai", "llm"]
