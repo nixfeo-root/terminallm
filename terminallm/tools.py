@@ -413,7 +413,7 @@ class ToolBox:
                     continue
                 try:
                     path = self.safe_path(candidate)
-                    if not path.is_file():
+                    if not path.is_file() or not _is_listed(path):
                         continue
                     image_format = IMAGE_FORMATS.get(path.suffix.lower())
                     if image_format:
@@ -488,6 +488,10 @@ class ToolBox:
         before = self._read_text(p, path)
         if old_string == new_string:
             raise ToolError("old_string and new_string are identical.")
+        if "\r\n" in before and "\r" not in old_string:
+            # The file uses Windows line endings, which read_file does not show: match and keep them.
+            old_string = old_string.replace("\n", "\r\n")
+            new_string = new_string.replace("\r\n", "\n").replace("\n", "\r\n")
         count = before.count(old_string) if old_string else 0
         if count == 0:
             raise ToolError(f"old_string not found in {path}. Read the file and match it exactly.")
@@ -503,7 +507,7 @@ class ToolBox:
         )
         if not self.permissions.approve(req):
             raise ToolError(f"{self.permissions.denial_message()} {path} was not modified.")
-        p.write_text(after, encoding="utf-8")
+        p.write_text(after, encoding="utf-8", newline="")  # as is: no line-ending translation
         return f"Edited {path} ({count} replacement{'s' if count > 1 else ''})."
 
     def write_file(self, path: str, content: str) -> str:
@@ -527,7 +531,7 @@ class ToolBox:
         if not self.permissions.approve(req):
             raise ToolError(f"{self.permissions.denial_message()} {path} was not written.")
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content, encoding="utf-8")
+        p.write_text(content, encoding="utf-8", newline="")  # as is: no line-ending translation
         return f"{'Overwrote' if exists else 'Created'} {path} ({len(content):,} characters)."
 
     def list_dir(self, path: str = ".", recursive: bool = False) -> str:
@@ -681,6 +685,16 @@ class ToolBox:
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
+
+def _is_listed(path: Path) -> bool:
+    """True when the folder really lists a file under this name. Windows opens
+    "notes.txt." as notes.txt, so existence alone does not prove the name."""
+    wanted = path.name.casefold()
+    try:
+        return any(name.casefold() == wanted for name in os.listdir(path.parent))
+    except OSError:
+        return False
+
 
 def _truncate(text: str) -> str:
     if len(text) <= MAX_RESULT_CHARS:
