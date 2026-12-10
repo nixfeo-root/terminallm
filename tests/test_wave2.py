@@ -1,6 +1,7 @@
 """Skills in files, project instructions, compaction, resume, model listing."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -178,7 +179,8 @@ def test_resume_roundtrip_keeps_tool_results_and_bytes():
     assert memory.load_resume("/work/b") == []
 
     path = memory._resume_file("/work/a")
-    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    if os.name == "posix":  # Windows has no owner-only mode bits; the user profile's ACL applies
+        assert oct(path.stat().st_mode & 0o777) == "0o600"
     memory.save_resume("/work/a", [])
     assert not path.exists() and memory.load_resume("/work/a") == []
 

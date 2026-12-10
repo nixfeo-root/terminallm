@@ -1,4 +1,5 @@
 import os
+import sys
 
 import pytest
 
@@ -30,7 +31,10 @@ def test_paths_outside_workdir_are_refused(box, raw):
 def test_symlink_escaping_workdir_is_refused(box, tmp_path_factory):
     outside = tmp_path_factory.mktemp("outside") / "secret.txt"
     outside.write_text("top secret")
-    os.symlink(outside, box.workdir / "link.txt")
+    try:
+        os.symlink(outside, box.workdir / "link.txt")
+    except OSError:
+        pytest.skip("symbolic links are not permitted for this user (Windows without developer mode)")
     text, is_error = box.dispatch("read_file", {"path": "link.txt"})
     assert is_error and "top secret" not in text
     text, _ = box.dispatch("search_files", {"pattern": "secret"})
@@ -155,7 +159,10 @@ def test_always_for_one_shell_prefix_does_not_cover_others(tmp_path):
 
 
 def test_run_shell_output_exit_code_and_timeout(box):
-    text, is_error = box.dispatch("run_shell", {"command": "echo out; echo err >&2; exit 3"})
+    # Through the Python interpreter, so the same commands work in sh and in cmd.exe.
+    py = f'"{sys.executable}" -c'
+    script = "import sys; print('out'); print('err', file=sys.stderr); sys.exit(3)"
+    text, is_error = box.dispatch("run_shell", {"command": f'{py} "{script}"'})
     assert not is_error and "out" in text and "[stderr]" in text and "[exit code: 3]" in text
-    text, is_error = box.dispatch("run_shell", {"command": "sleep 5", "timeout": 1})
+    text, is_error = box.dispatch("run_shell", {"command": f'{py} "import time; time.sleep(5)"', "timeout": 1})
     assert is_error and "timed out" in text

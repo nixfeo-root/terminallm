@@ -22,6 +22,7 @@ can also pin one with /skill <name>.
 
 from __future__ import annotations
 
+import os
 import platform
 import re
 from dataclasses import dataclass
@@ -229,6 +230,13 @@ GLOBAL_PROMPT = (
 )
 
 
+def shell_name() -> str:
+    """The shell that run_shell commands go through (what subprocess uses with shell=True)."""
+    if os.name == "nt":
+        return "cmd.exe (Windows syntax: dir, type, && to chain; no POSIX utilities)"
+    return "/bin/sh"
+
+
 def build_system_prompt(
     skill: Optional[Skill] = None,
     memory_context: str = "",
@@ -242,7 +250,11 @@ def build_system_prompt(
 ) -> str:
     parts = [SUBAGENT_PROMPT if subagent else BASE_PROMPT]
 
-    env = [f"- Date: {date.today().isoformat()}", f"- OS: {platform.system()} {platform.release()}"]
+    env = [
+        f"- Date: {date.today().isoformat()}",
+        f"- OS: {platform.system()} {platform.release()}",
+        f"- Shell commands run through: {shell_name()}",
+    ]
     if workdir is not None:
         env.insert(0, f"- Working directory: {workdir}")
         if (Path(workdir) / ".git").exists():
