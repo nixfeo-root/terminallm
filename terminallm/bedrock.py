@@ -42,6 +42,12 @@ class ModelResponse:
         return "".join(b["text"] for b in self.content if "text" in b)
 
 
+def rejects_cache_point(exc: ClientError) -> bool:
+    """True when Bedrock refused a request because of its cachePoint blocks."""
+    err = exc.response.get("Error", {})
+    return err.get("Code") == "ValidationException" and "cachepoint" in err.get("Message", "").lower()
+
+
 def clean_content(content: list[dict]) -> list[dict]:
     """Drop empty text blocks: Bedrock rejects them when sent back."""
     return [b for b in content if not ("text" in b and not str(b["text"]).strip())]
@@ -54,6 +60,7 @@ class BedrockClient:
         self.profile = cfg.get("profile") or None
         self.max_tokens = int(cfg.get("max_tokens") or 4096)
         self.prompt_caching = bool(cfg.get("prompt_caching", False))
+        self.notices: list[str] = []  # things the user should be told; the CLI shows and empties it
         self._client = client
         self._control = control_client
         self._session: Optional[boto3.Session] = None
@@ -113,6 +120,29 @@ class BedrockClient:
             req["toolConfig"] = {"tools": list(tool_specs) + cache_point}
         return req
 
+    def _call(
+        self,
+        operation: str,
+        messages: list[dict],
+        system: str,
+        tool_specs: Optional[list[dict]],
+        max_tokens: Optional[int] = None,
+    ) -> dict:
+        """Call Converse or ConverseStream. A model without explicit cache points
+        rejects the whole request: send it again without them, and stop adding them."""
+        method = getattr(self._get_client(), operation)
+        try:
+            return method(**self.build_request(messages, system, tool_specs, max_tokens))
+        except ClientError as e:
+            if not (self.prompt_caching and rejects_cache_point(e)):
+                raise
+        self.prompt_caching = False
+        self.notices.append(
+            f"'{self.model_id}' does not accept explicit cache points: prompt_caching is off "
+            "for this session. Set \"prompt_caching\": false in the configuration to stop trying."
+        )
+        return method(**self.build_request(messages, system, tool_specs, max_tokens))
+
     def converse(
         self,
         messages: list[dict],
@@ -120,9 +150,7 @@ class BedrockClient:
         tool_specs: Optional[list[dict]] = None,
         max_tokens: Optional[int] = None,
     ) -> ModelResponse:
-        resp = self._get_client().converse(
-            **self.build_request(messages, system, tool_specs, max_tokens)
-        )
+        resp = self._call("converse", messages, system, tool_specs, max_tokens)
         content = resp.get("output", {}).get("message", {}).get("content", [])
         return ModelResponse(
             content=clean_content(content),
@@ -139,9 +167,7 @@ class BedrockClient:
     ) -> ModelResponse:
         """Stream a response, calling on_text for each text chunk, and return
         the fully assembled message (text, tool use and reasoning blocks)."""
-        resp = self._get_client().converse_stream(
-            **self.build_request(messages, system, tool_specs)
-        )
+        resp = self._call("converse_stream", messages, system, tool_specs)
         blocks: dict[int, dict] = {}
         stop_reason = ""
         usage: dict = {}

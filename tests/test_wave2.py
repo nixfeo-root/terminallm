@@ -3,6 +3,9 @@
 import json
 from pathlib import Path
 
+import pytest
+from botocore.exceptions import ClientError
+
 from terminallm import memory
 from terminallm.agent import COMPACT_PREFIX, Agent, render_conversation
 from terminallm.bedrock import BedrockClient
@@ -13,7 +16,7 @@ from terminallm.skills import (
 )
 from terminallm.tools import Permissions, ToolBox
 
-from .conftest import tool_use
+from .conftest import FakeRuntime, tool_use
 from .test_agent import SPECS, assert_valid_history, echo
 
 
@@ -228,6 +231,33 @@ def test_cache_points_only_when_enabled():
     on = BedrockClient({"model_id": "m", "prompt_caching": True}).build_request(msgs, "sys", [{"toolSpec": {}}])
     assert on["system"][-1] == {"cachePoint": {"type": "default"}}
     assert on["toolConfig"]["tools"] == [{"toolSpec": {}}, {"cachePoint": {"type": "default"}}]
+
+
+def test_cache_points_are_dropped_when_the_model_rejects_them():
+    def rejection(message):
+        return ClientError({"Error": {"Code": "ValidationException", "Message": message}}, "ConverseStream")
+
+    no_cache = rejection("This model doesn't support the cachePoint field. Remove cachePoint and try again.")
+    runtime = FakeRuntime([no_cache, ([{"text": "hello"}], "end_turn"), ([{"text": "again"}], "end_turn")])
+    client = BedrockClient({"model_id": "m", "prompt_caching": True}, client=runtime)
+    msgs = [{"role": "user", "content": [{"text": "hi"}]}]
+
+    assert client.converse_stream(msgs, "sys", [{"toolSpec": {}}]).text == "hello"
+    assert "cachePoint" in json.dumps(runtime.requests[0]["system"])
+    assert "cachePoint" not in json.dumps({k: v for k, v in runtime.requests[1].items() if k != "messages"})
+    assert client.prompt_caching is False
+    assert len(client.notices) == 1 and "prompt_caching" in client.notices[0]
+
+    # Later calls no longer try, and say nothing more.
+    assert client.converse(msgs, "sys").text == "again"
+    assert len(runtime.requests) == 3 and len(client.notices) == 1
+
+    # Any other rejection is not retried.
+    other = FakeRuntime([rejection("The model returned the following errors: too many tokens")])
+    strict = BedrockClient({"model_id": "m", "prompt_caching": True}, client=other)
+    with pytest.raises(ClientError):
+        strict.converse(msgs, "sys")
+    assert len(other.requests) == 1 and strict.prompt_caching is True
 
 
 def test_list_models_merges_models_and_profiles():

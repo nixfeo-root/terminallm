@@ -251,6 +251,8 @@ def compact(state: AppState, focus: str = "", automatic: bool = False) -> bool:
     except (ClientError, BotoCoreError) as e:
         ui.print_warning(f"Compaction failed; the conversation is unchanged. {_describe(e, state)}")
         return False
+    finally:
+        show_client_notices(state)
     if not done:
         if not automatic:
             ui.print_info("Nothing to compact yet.")
@@ -259,6 +261,12 @@ def compact(state: AppState, focus: str = "", automatic: bool = False) -> bool:
     size = f" (was about {before:,} tokens)" if before else ""
     ui.print_success(f"Conversation compacted into a summary{size}.")
     return True
+
+
+def show_client_notices(state: AppState) -> None:
+    notices = getattr(state.agent.client, "notices", None)
+    while notices:
+        ui.print_warning(notices.pop(0))
 
 
 def send(
@@ -282,6 +290,7 @@ def send(
         ui.print_error(_describe(e, state))
     finally:
         state.checkpoint()
+        show_client_notices(state)
     if result is None:
         return None
 
