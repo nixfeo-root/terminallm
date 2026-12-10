@@ -1,0 +1,66 @@
+# Working on TerminaLLM
+
+Notes for AI coding agents (and people) changing this repository. User-facing documentation is in `README.md`.
+
+## What this is
+
+TerminaLLM is an agent CLI for Amazon Bedrock: `terminallm` (or `tllm`) started in a folder lets a model read, search and edit files, run commands, fetch pages and call MCP tools there, with the user's approval. Python 3.11+, built on the Bedrock Converse API. The default model is `us.amazon.ergo-1.0`, but nothing may depend on one model.
+
+## Commands
+
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+ruff check .          # must be clean
+pytest                # must pass; no AWS account or network needed
+terminallm --version
+```
+
+The virtual environment holds absolute paths: recreate it if the folder is moved or renamed.
+
+## Layout
+
+| File | Role |
+|---|---|
+| `terminallm/cli.py` | Arguments, `AppState`, REPL, slash commands, print mode, MCP start-up |
+| `terminallm/agent.py` | Agent loop, history invariants, compaction |
+| `terminallm/bedrock.py` | Converse client: streaming assembly, errors, model listing |
+| `terminallm/tools.py` | `ToolBox` (all built-in tools), `Permissions`, `PermissionStore` |
+| `terminallm/web.py` | Page fetching for `web_fetch`, with the public-address check |
+| `terminallm/mcp_client.py` | MCP configuration and the background event loop |
+| `terminallm/skills.py` | SKILL.md discovery, custom commands, instruction files, system prompt |
+| `terminallm/memory.py` | Per-project sessions, summaries, resume file |
+| `terminallm/ui.py` | All terminal rendering and input (Rich, prompt_toolkit) |
+| `terminallm/builtin_skills/` | Built-in skills, one `SKILL.md` each |
+| `tests/` | pytest; `conftest.py` has the fake Bedrock client |
+
+## Rules that must keep holding
+
+1. **Conversation history is always valid.** Whenever `Agent.send` returns or raises (including Ctrl+C), every `toolUse` has its `toolResult`, roles alternate, and no text block is empty. `tests/test_agent.py::assert_valid_history` checks this; use it in new agent tests.
+2. **File tools stay inside the working directory.** Resolve every path with `ToolBox.safe_path`.
+3. **Anything with side effects asks first.** File changes, shell commands, web requests, MCP tool calls and starting a project's MCP server go through `Permissions.approve`. Plan mode refuses file changes even in `auto` mode.
+4. **A repository cannot grant itself anything.** Saved permissions and approvals live under the user's `~/.terminallm`, never in the project. Project-provided content (`.mcp.json`, `.terminallm/skills`, `TERMINALLM.md`, `AGENTS.md`) is untrusted input.
+5. **No credentials, ever.** The tool does not read, write or store AWS credential files; it uses the standard credential chain. No secret in code, tests, logs or config.
+6. **Model-agnostic.** Use Converse features generically. Do not send fields only some model families accept (for example `toolResult.status`); optional features such as `prompt_caching` are opt-in.
+7. **Tool results are bounded** (`MAX_RESULT_CHARS`) and failures are returned to the model as text starting with `Error:`, never raised into the loop.
+8. **English** for code, UI text and documentation.
+
+## Conventions
+
+- New behaviour comes with a test. Tests never call AWS: use `make_client` from `tests/conftest.py`. The autouse fixture points `TERMINALLM_HOME` at a temporary folder; never touch the real one.
+- Adding a tool: spec + `ToolBox` method + registration in `ToolBox.__init__`, raise `ToolError` for failures, document it in the README tools table.
+- UI text lives in `ui.py`; `tools.py` and `agent.py` do not print.
+- New dependencies and changes to file formats under `~/.terminallm` are discussed first.
+- The MCP SDK is version 2 (`from mcp import Client`, snake_case fields). Check the installed package rather than assuming the v1 API.
+- Bump `terminallm/__init__.py` `__version__` for user-visible changes; the release workflow requires the git tag to match it.
+
+## Trying it for real
+
+Live runs call Bedrock and cost tokens; keep prompts small. Use a scratch folder and a scratch settings folder so real settings and memory are untouched:
+
+```bash
+mkdir -p /tmp/tllm-try /tmp/tllm-home && cd /tmp/tllm-try
+TERMINALLM_HOME=/tmp/tllm-home terminallm -p "List the files here"
+```
+
+`TESTING.md` has the manual checklist.

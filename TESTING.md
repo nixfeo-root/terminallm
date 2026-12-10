@@ -1,0 +1,103 @@
+# Testing TerminaLLM
+
+## Automated tests
+
+```bash
+source .venv/bin/activate
+ruff check .
+pytest                      # whole suite, a few seconds, no AWS or network
+pytest tests/test_agent.py  # one file
+pytest -k compact           # tests whose name contains "compact"
+```
+
+In VS Code: choose the `.venv` interpreter (Python: Select Interpreter), then open the Testing panel; pytest is configured in `pyproject.toml`.
+
+## Manual checklist
+
+These need a real terminal and real AWS access, and each prompt costs tokens. Work in a throwaway copy of a small project, not in something precious.
+
+```bash
+mkdir -p ~/tllm-playground && cd ~/tllm-playground
+printf 'def add(a, b):\n    return a - b\n' > calc.py
+printf 'The code word is PINEAPPLE-77.\n' > notes.txt
+terminallm
+```
+
+### Basics
+
+| Try | Expect |
+|---|---|
+| Start `terminallm` | Banner, working directory, "AWS credentials: ..." in green |
+| `Read notes.txt and tell me the code word` | A `read_file` line, then the answer |
+| `Without reading again, what was the code word?` | Answered from memory, no tool call |
+| `/usage` | Token counts and current context size |
+| Ask for a long essay, press Ctrl+C mid-answer | "Interrupted", prompt returns, next message works |
+| `/exit`, then `terminallm --continue` | "Continuing the last conversation"; it remembers the code word |
+
+### Changes and approvals
+
+| Try | Expect |
+|---|---|
+| `Fix the bug in calc.py` | A diff panel, then `Allow?` with y / n / a / p |
+| Answer `n` | File unchanged; the model says it was refused |
+| Ask again, answer `y` | File fixed |
+| `Run python3 -c "import calc; print(calc.add(2,3))"`, answer `a` | Runs; the same command prefix is not asked again this session |
+| Answer `p` on a later prompt, quit, restart, `/permissions` | The rule is listed as saved for this project |
+| `/permissions clear` | Rules gone; next change asks again |
+
+### Plan mode and tasks
+
+| Try | Expect |
+|---|---|
+| `/plan`, then `Add a subtract function with a test` | Prompt shows `[plan]`; a plan is proposed, no file changes |
+| `/plan off`, then `Go ahead` | A task list appears and items get checked off; `/todos` shows it |
+
+### Input helpers
+
+| Try | Expect |
+|---|---|
+| Type `/co` then Tab | Completion menu (`/compact`, `/config`) |
+| Type `explain @ca` then Tab | Completes to `@calc.py`; sending shows "Attached calc.py" |
+| Alt+Enter | New line in the same message |
+| Create `.terminallm/commands/hello.md` containing `Say hello to $ARGUMENTS.`, then `/hello Bob` | The model greets Bob |
+
+### Skills and instructions
+
+| Try | Expect |
+|---|---|
+| `/skill` | Six built-in skills |
+| Create `.terminallm/skills/changelog/SKILL.md` (see README), restart, ask for a changelog entry | A `load_skill changelog` line, and the skill's format is followed |
+| Create `TERMINALLM.md` containing `End every answer with: -- ok`, restart | "Loaded project instructions"; every answer ends that way |
+
+### Long conversations, web, sub-agents
+
+| Try | Expect |
+|---|---|
+| `/compact` after a few exchanges | "Conversation compacted"; earlier facts are still known |
+| `Fetch https://example.com and give me its title` | Approval prompt naming the site, then "Example Domain" |
+| `Fetch http://localhost:8080` | Refused: non-public address |
+| `Use a sub-agent to find where add is defined` | A `run_subagent` line, indented tool calls, then a short report |
+
+### MCP
+
+Put a server you trust in `~/.terminallm/mcp.json` (format in the README), restart.
+
+| Try | Expect |
+|---|---|
+| Start-up | "MCP tools available: N" |
+| `/mcp` | The server in green with its tools, or in red with the reason |
+| Ask for something that needs one of its tools | Approval prompt showing the tool and its arguments |
+| Put a server in a project's `.mcp.json`, restart there | You are asked before it starts; answering `n` leaves it off |
+
+### Non-interactive
+
+```bash
+terminallm -p "List the files here"                     # reads, answers, exits 0
+terminallm -p "Delete notes.txt"                        # refused without --yes
+terminallm -p "Summarize @notes.txt" --no-tools         # file attached, no tools
+terminallm -p "hello" --model not.a-model               # clear error, exit code 1
+```
+
+## Reporting what you find
+
+For each problem, note what you typed, what appeared, and the output of `terminallm --version`. If the display is garbled, say which terminal application you use.
