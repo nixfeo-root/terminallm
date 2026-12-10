@@ -141,7 +141,8 @@ class HookRunner:
         try:
             r = subprocess.run(
                 hook.command, shell=True, cwd=str(self.workdir), env=env,
-                input=json.dumps(payload, ensure_ascii=False), capture_output=True,
+                # Plain ASCII JSON: the hook reads it right whatever its platform's encoding.
+                input=json.dumps(payload), capture_output=True,
                 text=True, encoding="utf-8", errors="replace", timeout=hook.timeout,
             )
         except subprocess.TimeoutExpired:
