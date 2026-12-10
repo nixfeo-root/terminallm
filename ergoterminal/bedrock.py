@@ -48,12 +48,14 @@ def clean_content(content: list[dict]) -> list[dict]:
 
 
 class BedrockClient:
-    def __init__(self, cfg: dict, client=None):
+    def __init__(self, cfg: dict, client=None, control_client=None):
         self.model_id = cfg.get("model_id") or DEFAULT_MODEL
         self.region = cfg.get("region") or None
         self.profile = cfg.get("profile") or None
         self.max_tokens = int(cfg.get("max_tokens") or 4096)
+        self.prompt_caching = bool(cfg.get("prompt_caching", False))
         self._client = client
+        self._control = control_client
         self._session: Optional[boto3.Session] = None
 
     # ── Session / credentials ────────────────────────────────────────────────
@@ -104,10 +106,11 @@ class BedrockClient:
             "messages": messages,
             "inferenceConfig": {"maxTokens": max_tokens or self.max_tokens},
         }
+        cache_point = [{"cachePoint": {"type": "default"}}] if self.prompt_caching else []
         if system:
-            req["system"] = [{"text": system}]
+            req["system"] = [{"text": system}] + cache_point
         if tool_specs:
-            req["toolConfig"] = {"tools": tool_specs}
+            req["toolConfig"] = {"tools": list(tool_specs) + cache_point}
         return req
 
     def converse(
@@ -209,12 +212,43 @@ class BedrockClient:
             return {"reasoningContent": {"reasoningText": reasoning}}
         return None
 
-    def complete_text(self, prompt: str, max_tokens: int = 400) -> str:
-        """One-shot text completion without tools (used for session summaries)."""
+    def complete_text(self, prompt: str, max_tokens: int = 400, system: str = "") -> str:
+        """One-shot text completion without tools (summaries, compaction)."""
         resp = self.converse(
-            [{"role": "user", "content": [{"text": prompt}]}], max_tokens=max_tokens
+            [{"role": "user", "content": [{"text": prompt}]}], system=system, max_tokens=max_tokens
         )
         return resp.text.strip()
+
+    # ── Model discovery (control plane; needs bedrock:List* permissions) ─────
+
+    def list_models(self) -> list[dict]:
+        """Text models and inference profiles visible in this region, as
+        {"id", "name", "provider", "kind"} sorted by id."""
+        if self._control is None:
+            session = self._get_session()
+            self._control = session.client(
+                "bedrock", region_name=self.region or session.region_name or DEFAULT_REGION
+            )
+        out: list[dict] = []
+        models = self._control.list_foundation_models(byOutputModality="TEXT")
+        for m in models.get("modelSummaries", []):
+            if m.get("modelLifecycle", {}).get("status", "ACTIVE") != "ACTIVE":
+                continue
+            kind = "on-demand" if "ON_DEMAND" in m.get("inferenceTypesSupported", []) else "profile only"
+            out.append({"id": m["modelId"], "name": m.get("modelName", ""),
+                        "provider": m.get("providerName", ""), "kind": kind})
+        token = None
+        while True:
+            kwargs = {"nextToken": token} if token else {}
+            page = self._control.list_inference_profiles(**kwargs)
+            for p in page.get("inferenceProfileSummaries", []):
+                if p.get("status", "ACTIVE") == "ACTIVE":
+                    out.append({"id": p["inferenceProfileId"], "name": p.get("inferenceProfileName", ""),
+                                "provider": "", "kind": "inference profile"})
+            token = page.get("nextToken")
+            if not token:
+                break
+        return sorted(out, key=lambda m: m["id"])
 
 
 # ── Error messages ───────────────────────────────────────────────────────────
@@ -230,6 +264,11 @@ def describe_error(exc: BaseException, model_id: str = "", region: str = "") -> 
         code, msg = err.get("Code", "Unknown"), err.get("Message", "")
         if code in ("ThrottlingException", "TooManyRequestsException", "ServiceQuotaExceededException"):
             return f"Throttled by Bedrock ({code}). Wait a few seconds and retry. {msg}"
+        if code == "AccessDeniedException" and "bedrock:List" in msg:
+            return (
+                "Your AWS identity is not allowed to list models (bedrock:ListFoundationModels / "
+                "bedrock:ListInferenceProfiles). You can still set one directly with /model <id>."
+            )
         if code == "AccessDeniedException":
             return (
                 f"Access denied: {msg}\nCheck that your identity can call "
@@ -246,8 +285,8 @@ def describe_error(exc: BaseException, model_id: str = "", region: str = "") -> 
         if code == "ValidationException":
             return (
                 f"Bedrock rejected the request: {msg}\n"
-                "If it persists, /clear resets the conversation; if the model does not "
-                "support tools, try /tools off."
+                "If the conversation is too long, try /compact; /clear resets it. If the model "
+                "does not support tools, try /tools off."
             )
         if code in ("ExpiredTokenException", "ExpiredToken", "UnrecognizedClientException"):
             return f"AWS credentials are expired or invalid ({code}). Refresh them (e.g. aws sso login)."

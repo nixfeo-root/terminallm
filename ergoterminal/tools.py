@@ -175,11 +175,27 @@ TOOL_SPECS = [
 ]
 
 
+LOAD_SKILL_SPEC = _spec(
+    "load_skill",
+    "Load the full instructions of a skill listed in the system prompt. "
+    "Call it before starting a task that matches a skill, then follow the instructions.",
+    {"name": {"type": "string", "description": "Skill name, as listed."}},
+    ["name"],
+)
+
+
 # ── Toolbox ──────────────────────────────────────────────────────────────────
 
 class ToolBox:
-    def __init__(self, workdir: Path, permissions: Optional[Permissions] = None, shell_timeout: int = 120):
+    def __init__(
+        self,
+        workdir: Path,
+        permissions: Optional[Permissions] = None,
+        shell_timeout: int = 120,
+        skills=None,  # SkillRegistry, optional
+    ):
         self.workdir = Path(workdir).resolve()
+        self.skills = skills
         self.permissions = permissions or Permissions(mode="deny")
         self.shell_timeout = shell_timeout
         self._handlers = {
@@ -189,7 +205,14 @@ class ToolBox:
             "list_dir": self.list_dir,
             "search_files": self.search_files,
             "run_shell": self.run_shell,
+            "load_skill": self.load_skill,
         }
+
+    def specs(self) -> list[dict]:
+        """Tool specs to send to the model."""
+        if self.skills is not None and self.skills.all():
+            return TOOL_SPECS + [LOAD_SKILL_SPEC]
+        return list(TOOL_SPECS)
 
     def dispatch(self, name: str, tool_input: dict) -> tuple[str, bool]:
         """Run a tool. Returns (result text, is_error)."""
@@ -386,6 +409,13 @@ class ToolBox:
             return f"No match for '{pattern}' in {path} ({checked} files searched)."
         note = f"\n... (truncated at {MAX_SEARCH_MATCHES} matches; narrow the search)" if truncated else ""
         return f"# {len(results)} matches for '{pattern}'\n" + "\n".join(results) + note
+
+    def load_skill(self, name: str) -> str:
+        skill = self.skills.get(name) if self.skills is not None else None
+        if skill is None:
+            available = ", ".join(self.skills.names()) if self.skills is not None else ""
+            raise ToolError(f"unknown skill '{name}'. Available: {available or 'none'}")
+        return f"# Skill: {skill.name}\n\n{skill.system_prompt}"
 
     def run_shell(self, command: str, reason: str = "", timeout: Optional[int] = None) -> str:
         key = shell_always_key(command)

@@ -20,6 +20,8 @@ DEFAULT_CONFIG: dict = {
     "max_tokens": 4096,
     "max_turns": 50,          # model calls allowed per user message
     "shell_timeout": 120,     # seconds
+    "compact_threshold": 100_000,  # context tokens that trigger auto-compaction; 0 = never
+    "prompt_caching": False,  # explicit cache points; only for models that support them
     "tools_enabled": True,
     "memory_enabled": True,
     "streaming": True,

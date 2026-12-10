@@ -6,7 +6,10 @@ tool results (file contents, command output) are not written to disk.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import os
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -168,3 +171,56 @@ def format_history_display(workdir: str, max_sessions: int = 10) -> list[dict]:
         }
         for s in reversed(sessions)
     ]
+
+
+# ── Resume (full conversation of the last session, per project) ──────────────
+#
+# Unlike saved sessions, this keeps tool results, because the model needs them
+# to pick the work up again. One file per working directory, replaced each turn.
+
+def _resume_file(workdir: str) -> Path:
+    digest = hashlib.sha256(workdir.encode("utf-8")).hexdigest()[:16]
+    return memory_dir() / "resume" / f"{digest}.json"
+
+
+def _encode(obj):
+    if isinstance(obj, (bytes, bytearray)):
+        return {"__bytes__": base64.b64encode(bytes(obj)).decode("ascii")}
+    raise TypeError(f"not serialisable: {type(obj).__name__}")
+
+
+def _decode(obj: dict):
+    if set(obj) == {"__bytes__"}:
+        return base64.b64decode(obj["__bytes__"])
+    return obj
+
+
+def save_resume(workdir: str, messages: list[dict]) -> None:
+    path = _resume_file(workdir)
+    if not messages:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"workdir": workdir, "saved_at": _now(), "messages": messages}, f,
+                  ensure_ascii=False, default=_encode)
+    os.replace(tmp, path)
+
+
+def load_resume(workdir: str) -> list[dict]:
+    """Messages of the last session in this project, or [] if none is usable."""
+    try:
+        data = json.loads(_resume_file(workdir).read_text(encoding="utf-8"), object_hook=_decode)
+    except (OSError, json.JSONDecodeError, ValueError):
+        return []
+    messages = data.get("messages") if isinstance(data, dict) else None
+    if not isinstance(messages, list) or data.get("workdir") != workdir:
+        return []
+    ok = all(
+        isinstance(m, dict) and m.get("role") in ("user", "assistant")
+        and isinstance(m.get("content"), list) and m["content"]
+        for m in messages
+    )
+    return messages if ok and messages else []

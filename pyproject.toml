@@ -40,6 +40,9 @@ Issues = "https://github.com/nixfeo-root/terminalllm/issues"
 [tool.setuptools]
 packages = ["ergoterminal"]
 
+[tool.setuptools.package-data]
+ergoterminal = ["builtin_skills/*/SKILL.md"]
+
 [tool.setuptools.dynamic]
 version = { attr = "ergoterminal.__version__" }
 

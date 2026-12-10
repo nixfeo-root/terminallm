@@ -11,6 +11,7 @@ history (every toolUse has its toolResult). It may end with a user message
 from __future__ import annotations
 
 import copy
+import json
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -20,6 +21,23 @@ EMPTY_RESPONSE = "(empty response)"
 INTERRUPTED = "Interrupted by the user before this tool ran."
 # Cached prompt tokens are reported apart from inputTokens by Bedrock.
 USAGE_KEYS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheWriteInputTokens")
+
+COMPACT_PREFIX = (
+    "[The earlier part of this conversation was compacted to save context. "
+    "Summary of what happened so far:]\n\n"
+)
+COMPACT_SYSTEM = (
+    "You compress a conversation between a user and an AI coding assistant so the "
+    "assistant can continue the work without the original messages."
+)
+COMPACT_PROMPT = (
+    "Write a summary of the conversation below that lets the work continue. Include: "
+    "the user's goals and explicit instructions; decisions made; files read, created or "
+    "changed, with the important details of each change; commands run and their outcome; "
+    "errors met and how they were resolved; and what remains to be done, with the user's "
+    "most recent request stated precisely. Keep exact names, paths and values. "
+    "Do not invent anything. Reply with the summary only.\n\n<conversation>\n"
+)
 
 Dispatch = Callable[[str, dict], "tuple[str, bool]"]
 
@@ -59,9 +77,28 @@ class Agent:
         self.streaming = streaming
         self.messages: list[dict] = []
         self.total_usage = {"inputTokens": 0, "outputTokens": 0}
+        self.context_tokens = 0  # size of the conversation at the last model call
 
     def clear(self) -> None:
         self.messages.clear()
+        self.context_tokens = 0
+
+    # ── Compaction ───────────────────────────────────────────────────────────
+
+    def compact(self, focus: str = "") -> bool:
+        """Replace the conversation with a model-written summary.
+        Returns False when there is nothing worth compacting."""
+        if len(self.messages) < 2:
+            return False
+        prompt = COMPACT_PROMPT + render_conversation(self.messages) + "\n</conversation>"
+        if focus:
+            prompt += f"\n\nPay particular attention to: {focus}"
+        summary = self.client.complete_text(prompt, max_tokens=2500, system=COMPACT_SYSTEM)
+        if not summary:
+            return False
+        self.messages[:] = [{"role": "user", "content": [{"text": COMPACT_PREFIX + summary}]}]
+        self.context_tokens = 0
+        return True
 
     # ── One user message → final answer ──────────────────────────────────────
 
@@ -124,6 +161,7 @@ class Agent:
 
             result.model_calls += 1
             result.stop_reason = resp.stop_reason
+            self.context_tokens = sum(int(resp.usage.get(k, 0) or 0) for k in USAGE_KEYS)
             for key in USAGE_KEYS:
                 n = int(resp.usage.get(key, 0) or 0)
                 if n or key in result.usage:
@@ -171,3 +209,32 @@ def _tool_result(tool_use_id: str, text: str) -> dict:
     # No "status" field: Bedrock only accepts it for some model families.
     # Failures are reported in the text itself ("Error: ...").
     return {"toolResult": {"toolUseId": tool_use_id, "content": [{"text": text or "(no output)"}]}}
+
+
+def render_conversation(messages: list[dict], per_block: int = 2_000, total: int = 150_000) -> str:
+    """Plain-text rendering of a conversation for summarising. Long tool
+    calls and results are shortened; if it is still too long, the oldest
+    part is dropped."""
+
+    def clip(text: str) -> str:
+        if len(text) <= per_block:
+            return text
+        return text[:per_block] + f"... [{len(text) - per_block} more characters]"
+
+    lines: list[str] = []
+    for m in messages:
+        role = str(m.get("role", "?")).upper()
+        for block in m.get("content", []):
+            if "text" in block:
+                lines.append(f"{role}: {block['text']}")
+            elif "toolUse" in block:
+                tu = block["toolUse"]
+                args = clip(json.dumps(tu.get("input"), ensure_ascii=False))
+                lines.append(f"{role} called tool {tu.get('name')}: {args}")
+            elif "toolResult" in block:
+                text = " ".join(c.get("text", "") for c in block["toolResult"].get("content", []))
+                lines.append(f"TOOL RESULT: {clip(text)}")
+    rendered = "\n".join(lines)
+    if len(rendered) > total:
+        rendered = "[earlier part omitted]\n" + rendered[-total:]
+    return rendered

@@ -4,7 +4,7 @@ from ergoterminal import memory
 from ergoterminal.bedrock import BedrockClient, clean_content
 from ergoterminal.cli import parse_args
 from ergoterminal.config import DEFAULT_CONFIG, config_file, load_config, save_config
-from ergoterminal.skills import build_system_prompt, get_skill
+from ergoterminal.skills import SkillRegistry, build_system_prompt
 
 
 def _messages():
@@ -85,7 +85,8 @@ def test_request_shape_and_clean_content():
 
 
 def test_system_prompt_assembly(tmp_path):
-    prompt = build_system_prompt(get_skill("review"), "MEMORY-BLOCK", "", workdir=tmp_path, tools_enabled=True)
+    review = SkillRegistry().get("review")
+    prompt = build_system_prompt(review, "MEMORY-BLOCK", "", workdir=tmp_path, tools_enabled=True)
     assert str(tmp_path) in prompt and "MEMORY-BLOCK" in prompt and "edit_file" in prompt
     assert "senior engineer doing a code review" in prompt
     plain = build_system_prompt(workdir=tmp_path, tools_enabled=False)

@@ -23,17 +23,19 @@ The test suite uses a fake Bedrock client: it needs no AWS account and makes no 
 
 ## Adding a built-in skill
 
-Add an entry to `BUILTIN_SKILLS` in `ergoterminal/skills.py`:
+Create `ergoterminal/builtin_skills/<name>/SKILL.md`:
 
-```python
-"my_skill": Skill(
-    name="my_skill",
-    icon="🎯",
-    description="Short description",
-    tags=["tag"],
-    system_prompt="""Your system prompt here...""",
-),
+```markdown
+---
+name: my-skill
+description: When to use it, in one line
+icon: 🎯
+---
+
+Instructions for the model...
 ```
+
+Names are lowercase letters, digits, `-` and `_`. The description is what the model sees when deciding whether to load the skill, so make it say when the skill applies.
 
 ## Adding a tool
 

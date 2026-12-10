@@ -15,10 +15,8 @@ from . import __version__, memory, ui
 from .agent import Agent, AgentEvents, TurnResult
 from .bedrock import BedrockClient, describe_error
 from .config import DEFAULT_CONFIG, load_config, save_config
-from .skills import (
-    Skill, build_system_prompt, get_skill, get_skill_names, list_skills, make_custom_skill,
-)
-from .tools import TOOL_SPECS, Permissions, ToolBox
+from .skills import Skill, SkillRegistry, build_system_prompt, load_instructions, make_custom_skill
+from .tools import Permissions, ToolBox
 
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
@@ -28,6 +26,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     )
     p.add_argument("-p", "--print", dest="prompt", metavar="PROMPT",
                    help="run one prompt non-interactively, print the answer and exit")
+    p.add_argument("-c", "--continue", dest="resume", action="store_true",
+                   help="continue the last conversation held in this folder")
     p.add_argument("--yes", action="store_true",
                    help="with --print: allow file changes and shell commands without asking")
     p.add_argument("--model", help="Bedrock model or inference profile ID (this run only)")
@@ -41,24 +41,45 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
 # ── Session state ────────────────────────────────────────────────────────────
 
 class AppState:
-    def __init__(self, saved_cfg: dict, overrides: dict, workdir: Path, permissions: Permissions):
+    def __init__(
+        self,
+        saved_cfg: dict,
+        overrides: dict,
+        workdir: Path,
+        permissions: Permissions,
+        resume: bool = False,
+        persist_resume: bool = True,
+    ):
         self.saved_cfg = saved_cfg            # what is persisted
         self.cfg = {**saved_cfg, **overrides}  # what is in effect for this run
         self.workdir = workdir.resolve()
         self.tools_enabled: bool = bool(self.cfg.get("tools_enabled", True))
+        self.memory_enabled: bool = bool(self.cfg.get("memory_enabled", True))
+        self.persist_resume = persist_resume and self.memory_enabled
         self.current_skill: Optional[Skill] = None
         self.custom_system = ""
-        self.toolbox = ToolBox(self.workdir, permissions, int(self.cfg.get("shell_timeout") or 120))
+
+        self.skills = SkillRegistry(self.workdir)
+        self.instructions = load_instructions(self.workdir)
+        self.toolbox = ToolBox(
+            self.workdir, permissions, int(self.cfg.get("shell_timeout") or 120), skills=self.skills
+        )
         self.client = BedrockClient(self.cfg)
         self.agent = Agent(
-            self.client, TOOL_SPECS, self.toolbox.dispatch,
+            self.client, self.toolbox.specs(), self.toolbox.dispatch,
             max_turns=int(self.cfg.get("max_turns") or 50),
             streaming=bool(self.cfg.get("streaming", True)),
         )
         self.session = memory.new_session(str(self.workdir))
-        self.memory_context = ""
-        if self.cfg.get("memory_enabled", True):
-            self.memory_context = memory.build_memory_context(str(self.workdir))
+        self.memory_context = memory.build_memory_context(str(self.workdir)) if self.memory_enabled else ""
+        self.resumed = 0
+        if resume:
+            self.agent.messages = memory.load_resume(str(self.workdir))
+            self.resumed = len(self.agent.messages)
+
+        skill = self.skills.get(self.cfg.get("current_skill") or "")
+        if skill:
+            self.set_skill(skill, persist=False)
 
     def set_option(self, key: str, value) -> None:
         """Change a setting for this run and persist it."""
@@ -73,7 +94,7 @@ class AppState:
     def set_skill(self, skill: Optional[Skill], persist: bool = True) -> None:
         self.current_skill = skill
         self.session["skill"] = skill.name if skill else None
-        if persist and (skill is None or skill.name != "custom"):
+        if persist and (skill is None or skill.source != "custom"):
             self.set_option("current_skill", skill.name if skill else None)
 
     @property
@@ -84,14 +105,23 @@ class AppState:
         return build_system_prompt(
             self.current_skill, self.memory_context, self.custom_system,
             workdir=self.workdir, tools_enabled=self.tools_enabled,
+            skills_index=self.skills.index(), instructions=self.instructions,
         )
+
+    def checkpoint(self) -> None:
+        """Keep the conversation on disk so `ergo --continue` can pick it up."""
+        if self.persist_resume:
+            try:
+                memory.save_resume(str(self.workdir), self.agent.messages)
+            except OSError as e:
+                ui.print_warning(f"Could not save the conversation for --continue: {e}")
 
     def save_session(self, summarize: bool) -> Optional[str]:
         """Persist the session. Returns a warning message if the summary failed."""
-        if not self.agent.messages:
+        if not self.agent.messages or not self.memory_enabled:
             return None
         summary, warning = None, None
-        if summarize and self.cfg.get("memory_enabled", True):
+        if summarize:
             try:
                 summary = self.client.complete_text(memory.build_summary_prompt(self.agent.messages))
             except KeyboardInterrupt:
@@ -106,17 +136,51 @@ class AppState:
 
 # ── Sending a message ────────────────────────────────────────────────────────
 
+def _describe(e: BaseException, state: AppState) -> str:
+    return describe_error(e, state.client.model_id, str(state.cfg.get("region")))
+
+
+def compact(state: AppState, focus: str = "", automatic: bool = False) -> bool:
+    """Summarise the conversation to free context. Returns True if it was compacted."""
+    before = state.agent.context_tokens
+    try:
+        with ui.status("Compacting the conversation..."):
+            done = state.agent.compact(focus)
+    except KeyboardInterrupt:
+        ui.print_warning("Compaction cancelled; the conversation is unchanged.")
+        return False
+    except (ClientError, BotoCoreError) as e:
+        ui.print_warning(f"Compaction failed; the conversation is unchanged. {_describe(e, state)}")
+        return False
+    if not done:
+        if not automatic:
+            ui.print_info("Nothing to compact yet.")
+        return False
+    state.checkpoint()
+    size = f" (was about {before:,} tokens)" if before else ""
+    ui.print_success(f"Conversation compacted into a summary{size}.")
+    return True
+
+
 def send(text: str, state: AppState, events: AgentEvents) -> Optional[TurnResult]:
     """Run one user message through the agent. Returns None on failure."""
+    threshold = int(state.cfg.get("compact_threshold") or 0)
+    if threshold and state.agent.context_tokens > threshold:
+        ui.print_info(f"Context is large ({state.agent.context_tokens:,} tokens): compacting first.")
+        compact(state, automatic=True)
+
+    result: Optional[TurnResult] = None
     try:
         result = state.agent.send(
             text, system=state.build_system(), events=events, use_tools=state.tools_enabled
         )
     except KeyboardInterrupt:
         ui.print_warning("Interrupted.")
-        return None
     except (ClientError, BotoCoreError) as e:
-        ui.print_error(describe_error(e, state.client.model_id, str(state.cfg.get("region"))))
+        ui.print_error(_describe(e, state))
+    finally:
+        state.checkpoint()
+    if result is None:
         return None
 
     if not result.text.strip():
@@ -149,14 +213,20 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
     elif verb == "/clear":
         ui.console.clear()
         state.agent.clear()
+        state.checkpoint()
         ui.print_info("Conversation cleared.")
+
+    elif verb == "/compact":
+        compact(state, focus=rest)
 
     elif verb == "/usage":
         ui.print_usage(state.agent.total_usage, prefix="Session: ")
+        ui.print_info(f"Current context: about {state.agent.context_tokens:,} tokens")
 
     elif verb == "/skill":
         if not arg:
-            ui.print_skills_table(list_skills(), state.skill_name)
+            state.skills.reload()
+            ui.print_skills_table(state.skills.all(), state.skill_name)
         elif arg.lower() == "off":
             state.set_skill(None)
             ui.print_info("Skill deactivated.")
@@ -167,12 +237,13 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
                 state.set_skill(make_custom_skill(parts[2]))
                 ui.print_success("Custom skill active for this session.")
         else:
-            skill = get_skill(arg.lower())
+            state.skills.reload()
+            skill = state.skills.get(arg)
             if skill:
                 state.set_skill(skill)
-                ui.print_success(f"Skill active: {skill.icon} {skill.name}")
+                ui.print_success(f"Skill active: {skill.icon} {skill.name} ({skill.source})")
             else:
-                ui.print_error(f"Unknown skill. Available: {', '.join(get_skill_names())}")
+                ui.print_error(f"Unknown skill. Available: {', '.join(state.skills.names())}")
 
     elif verb == "/system":
         if not rest:
@@ -226,11 +297,22 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
 
     elif verb == "/model":
         if not arg:
-            ui.print_info(f"Model: {state.cfg['model_id']}")
+            ui.print_info(f"Model: {state.cfg['model_id']} · /models lists what is available")
         else:
             state.set_option("model_id", arg)
             state.rebuild_client()
             ui.print_success(f"Model: {arg}")
+
+    elif verb == "/models":
+        try:
+            with ui.status("Listing models..."):
+                models = state.client.list_models()
+        except (ClientError, BotoCoreError) as e:
+            ui.print_error(_describe(e, state))
+        else:
+            needle = rest.lower()
+            shown = [m for m in models if needle in f"{m['id']} {m['name']} {m['provider']}".lower()]
+            ui.print_models_table(shown, state.cfg["model_id"])
 
     elif verb == "/tokens":
         if not arg:
@@ -298,17 +380,24 @@ def run_turn(text: str, state: AppState, events: AgentEvents) -> None:
     ui.console.print()
 
 
-def run_interactive(saved_cfg: dict, overrides: dict) -> int:
-    state = AppState(saved_cfg, overrides, Path.cwd(), Permissions(prompt=ui.ask_permission))
+def run_interactive(saved_cfg: dict, overrides: dict, resume: bool) -> int:
+    state = AppState(saved_cfg, overrides, Path.cwd(), Permissions(prompt=ui.ask_permission), resume=resume)
     events = ui.TerminalEvents()
 
     ui.print_banner()
     ui.print_info(f"Working directory: {state.workdir}")
-    if state.cfg.get("current_skill"):
-        skill = get_skill(state.cfg["current_skill"])
-        if skill:
-            state.set_skill(skill, persist=False)
-            ui.print_info(f"Skill: {skill.icon} {skill.name}")
+    for label, _ in state.instructions:
+        ui.print_info(f"Loaded {label}")
+    custom = [s.name for s in state.skills.all() if s.source != "builtin"]
+    if custom:
+        ui.print_info(f"Skills from your files: {', '.join(custom)}")
+    if state.current_skill:
+        ui.print_info(f"Active skill: {state.current_skill.icon} {state.current_skill.name}")
+    if resume:
+        if state.resumed:
+            ui.print_success(f"Continuing the last conversation ({state.resumed} messages).")
+        else:
+            ui.print_info("No earlier conversation to continue in this folder.")
     report_credentials(state)
     ui.print_info("Type /help for commands, or start writing.")
     ui.print_rule()
@@ -337,7 +426,7 @@ def run_interactive(saved_cfg: dict, overrides: dict) -> int:
             else:
                 run_turn(user_input, state, events)
     finally:
-        if state.agent.messages:
+        if state.agent.messages and state.memory_enabled:
             ui.print_rule()
             ui.print_info("Saving session...")
             try:
@@ -346,7 +435,7 @@ def run_interactive(saved_cfg: dict, overrides: dict) -> int:
                 warning = state.save_session(summarize=False) or "Summary skipped."
             if warning:
                 ui.print_warning(warning)
-            ui.print_success("Session saved.")
+            ui.print_success("Session saved. Continue it later with: ergo --continue")
     return 0
 
 
@@ -370,7 +459,8 @@ class PrintEvents(AgentEvents):
         self._text = ""
 
     def on_tool_call(self, name: str, tool_input: dict) -> None:
-        summary = tool_input.get("path") or tool_input.get("command") or tool_input.get("pattern") or ""
+        summary = (tool_input.get("path") or tool_input.get("command") or tool_input.get("pattern")
+                   or tool_input.get("name") or "")
         print(f"[tool] {name} {summary}".rstrip(), file=sys.stderr, flush=True)
 
     def on_tool_result(self, name: str, result: str, is_error: bool) -> None:
@@ -378,16 +468,16 @@ class PrintEvents(AgentEvents):
             print(f"[tool] {result.splitlines()[0] if result else 'error'}", file=sys.stderr, flush=True)
 
 
-def run_print(prompt: str, saved_cfg: dict, overrides: dict, auto_approve: bool) -> int:
+def run_print(prompt: str, saved_cfg: dict, overrides: dict, auto_approve: bool, resume: bool) -> int:
     ui.set_console(Console(stderr=True))
     if not prompt.strip():
         ui.print_error("Empty prompt.")
         return 2
-    state = AppState(saved_cfg, overrides, Path.cwd(), Permissions(mode="auto" if auto_approve else "deny"))
-    if state.cfg.get("current_skill"):
-        skill = get_skill(state.cfg["current_skill"])
-        if skill:
-            state.set_skill(skill, persist=False)
+    # A one-off prompt only touches the saved conversation when asked to continue it.
+    state = AppState(
+        saved_cfg, overrides, Path.cwd(), Permissions(mode="auto" if auto_approve else "deny"),
+        resume=resume, persist_resume=resume,
+    )
     result = send(prompt, state, PrintEvents())
     return 0 if result is not None and not result.hit_turn_limit else 1
 
@@ -408,8 +498,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         overrides["tools_enabled"] = False
 
     if args.prompt is not None:
-        return run_print(args.prompt, saved_cfg, overrides, args.yes)
-    return run_interactive(saved_cfg, overrides)
+        return run_print(args.prompt, saved_cfg, overrides, args.yes, args.resume)
+    return run_interactive(saved_cfg, overrides, args.resume)
 
 
 if __name__ == "__main__":

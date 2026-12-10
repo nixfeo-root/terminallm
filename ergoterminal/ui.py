@@ -53,12 +53,13 @@ HELP_TEXT = """
   /help               Show this help
   /exit, /quit        Quit (Ctrl+D also works)
   /clear              Clear the screen and the conversation
-  /usage              Token usage for this session
+  /compact [focus]    Replace the conversation with a summary to free context
+  /usage              Token usage and current context size
 
-[bold white]Skills[/bold white]
+[bold white]Skills[/bold white] (the model loads them by itself when a task matches)
   /skill              List available skills
-  /skill <name>       Activate a skill (e.g. /skill code)
-  /skill off          Deactivate the current skill
+  /skill <name>       Pin a skill for the session (e.g. /skill code)
+  /skill off          Unpin the current skill
   /skill custom <prompt>   Use a one-off custom skill
 
 [bold white]Tools[/bold white]
@@ -81,9 +82,11 @@ HELP_TEXT = """
   /config             Show the current configuration
   /setup              Set AWS profile, region and model
   /model <id>         Change the Bedrock model
+  /models [filter]    List models and inference profiles in this region
   /tokens <n>         Change max output tokens
 
-[dim]Ctrl+C interrupts a response. Use ↑↓ for input history.[/dim]
+[dim]Ctrl+C interrupts a response. Use ↑↓ for input history.
+Start with `ergo --continue` to pick up the last conversation in this folder.[/dim]
 """
 
 
@@ -135,11 +138,38 @@ def print_skills_table(skills: list, active: Optional[str] = None) -> None:
     table.add_column("Command", style="bold white")
     table.add_column("", width=3)
     table.add_column("Description", style="dim")
+    table.add_column("From", style="dim")
     for skill in skills:
-        mark = " [green](active)[/green]" if skill.name == active else ""
-        table.add_row(f"/skill {skill.name}", skill.icon, skill.description + mark)
-    table.add_row("/skill custom <prompt>", "⚡", "Use a one-off custom skill")
+        mark = " [green](pinned)[/green]" if skill.name == active else ""
+        table.add_row(f"/skill {skill.name}", skill.icon, escape(skill.description) + mark, skill.source)
+    table.add_row("/skill custom <prompt>", "⚡", "Use a one-off custom skill", "")
     console.print(table)
+    console.print(
+        "[dim]The model loads a skill by itself when a task matches. /skill <name> pins one for "
+        "the whole session.\nAdd your own: ~/.ergoterminal/skills/<name>/SKILL.md or "
+        ".ergo/skills/<name>/SKILL.md in a project.[/dim]"
+    )
+
+
+def print_models_table(models: list[dict], current: str) -> None:
+    if not models:
+        print_info("No model matches.")
+        return
+    table = Table(show_header=True, header_style="bold cyan", border_style="dim")
+    table.add_column("Model ID", style="bold white")
+    table.add_column("Name", style="dim")
+    table.add_column("Provider", style="dim")
+    table.add_column("Kind", style="dim")
+    for m in models:
+        mark = " [green](current)[/green]" if m["id"] == current else ""
+        table.add_row(escape(m["id"]) + mark, escape(m["name"]), escape(m["provider"]), m["kind"])
+    console.print(table)
+    console.print("[dim]Switch with /model <id>. Tools need a model that supports tool use.[/dim]")
+
+
+def status(message: str):
+    """Context manager showing a spinner on a terminal, nothing otherwise."""
+    return console.status(f"[dim]{escape(message)}[/dim]", spinner="dots")
 
 
 def print_history_table(sessions: list[dict]) -> None:
@@ -172,6 +202,8 @@ def print_config_table(cfg: dict) -> None:
         "max_tokens": "Max output tokens",
         "max_turns": "Max model calls per message",
         "shell_timeout": "Shell timeout (s)",
+        "compact_threshold": "Auto-compact above (tokens)",
+        "prompt_caching": "Explicit prompt caching",
         "tools_enabled": "Tools",
         "memory_enabled": "Memory",
         "streaming": "Streaming",
@@ -245,7 +277,7 @@ class StreamRenderer:
 
 _TOOL_ICONS = {
     "read_file": "📖", "edit_file": "✏️ ", "write_file": "📝",
-    "list_dir": "📁", "search_files": "🔍", "run_shell": "⚡",
+    "list_dir": "📁", "search_files": "🔍", "run_shell": "⚡", "load_skill": "🎓",
 }
 
 
@@ -265,7 +297,8 @@ class TerminalEvents(AgentEvents):
         self.renderer.stop()
 
     def on_tool_call(self, name: str, tool_input: dict) -> None:
-        summary = tool_input.get("path") or tool_input.get("command") or tool_input.get("pattern") or ""
+        summary = (tool_input.get("path") or tool_input.get("command") or tool_input.get("pattern")
+                   or tool_input.get("name") or "")
         summary = str(summary).replace("\n", " ")
         if len(summary) > 100:
             summary = summary[:100] + "..."
