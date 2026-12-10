@@ -129,6 +129,40 @@ For broad exploration ("find every place that calls this API"), the model can ha
 - `/mcp` shows each server, its tools, or why it failed to start. A local server's error output goes to `~/.terminallm/logs/mcp-<name>.log`.
 - A project can propose servers in `.mcp.json` at its root. Because that file can make your machine run any command, each server in it is shown to you and started only if you approve; if its command later changes, you are asked again.
 
+### Hooks
+
+A hook is a command of yours that runs before or after tool calls: a guard that refuses some commands whatever the model or the approval mode says, a linter after each edit, a log of what was done. Declare them in `~/.terminallm/hooks.json`:
+
+```json
+{
+  "before_tool": [
+    { "tools": ["run_shell"], "command": "python3 /path/to/guard.py" }
+  ],
+  "after_tool": [
+    { "tools": ["edit_file", "write_file"], "command": "ruff check .", "timeout": 60 }
+  ]
+}
+```
+
+- `tools` is a tool name or a list of names; `*` is a wildcard (`mcp__*` for every MCP tool). Without it the hook runs for every tool. `timeout` is in seconds (default 30, at most 600).
+- The command runs through the shell, in the working directory. It receives the call as JSON on standard input: `event`, `tool`, `input`, `workdir`, plus `result` and `is_error` after the call. `TERMINALLM_HOOK_EVENT` and `TERMINALLM_TOOL` are set in its environment.
+- A `before_tool` hook that exits with 0 lets the call go on. Any other exit code, a timeout or a command that cannot start **blocks the call**: the tool does not run, you are not asked to approve it, and the model is told why with whatever the hook printed. This also holds with `--yes` and for sub-agents.
+- An `after_tool` hook cannot undo the call. When it exits with 0 its output is dropped; otherwise its output is added to what the model reads, which is how a linter's findings reach it.
+- Hooks are read once at start-up; `/hooks` lists them. If `hooks.json` is there but wrong, TerminaLLM refuses to start: a guard is never skipped silently.
+- Only your own file counts. A project cannot bring hooks, and a `hooks.json` inside one is ignored.
+
+A guard that refuses `rm -rf` and `git push`:
+
+```python
+import json, sys
+
+command = json.load(sys.stdin)["input"].get("command", "")
+for banned in ("rm -rf", "git push"):
+    if banned in command:
+        print(f"'{banned}' is not allowed here.")
+        sys.exit(1)
+```
+
 ### Writing a message
 
 - `@path/to/file` attaches that file to your message. Tab completes paths.
@@ -203,6 +237,7 @@ The conversation is summarised automatically when it grows past `compact_thresho
 | `/todos` | Show the model's task list |
 | `/permissions`, `/permissions clear` | Show or remove "always allow" rules |
 | `/mcp` | Show MCP servers and their tools |
+| `/hooks` | Show your hooks |
 | `/clear` | Clear screen and conversation |
 | `/exit` | Quit (also Ctrl+D). Ctrl+C interrupts a response. |
 
@@ -238,6 +273,7 @@ terminallm/
 ├── tools.py     # file, shell, web, task-list and sub-agent tools; permissions
 ├── web.py       # safe page fetching for web_fetch
 ├── mcp_client.py  # MCP servers: configuration, connection, tool calls
+├── hooks.py     # your hooks: commands run before and after tool calls
 ├── memory.py    # per-project sessions and summaries
 ├── skills.py    # SKILL.md discovery, project instructions, system prompt
 ├── builtin_skills/<name>/SKILL.md

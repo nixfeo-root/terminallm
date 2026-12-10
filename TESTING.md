@@ -90,6 +90,24 @@ Put a server you trust in `~/.terminallm/mcp.json` (format in the README), resta
 | Ask for something that needs one of its tools | Approval prompt showing the tool and its arguments |
 | Put a server in a project's `.mcp.json`, restart there | You are asked before it starts; answering `n` leaves it off |
 
+### Hooks
+
+Put this in `~/.terminallm/hooks.json` (a hook that refuses every shell command), restart.
+
+```json
+{ "before_tool": [{ "tools": "run_shell", "command": "echo no shell today; exit 1" }] }
+```
+
+| Try | Expect |
+|---|---|
+| Start-up | "Hooks active: 1" |
+| `/hooks` | The hook, with the tool it watches and its command |
+| `Run ls` | No approval prompt; the model reports that a hook blocked the command ("no shell today") |
+| `Read notes.txt` | Works as usual: the hook only names `run_shell` |
+| Break the file (remove a brace), restart | An error naming `hooks.json`, and TerminaLLM does not start |
+
+Remove the file when you are done.
+
 ### Non-interactive
 
 ```bash
