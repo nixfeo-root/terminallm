@@ -24,6 +24,7 @@ dependencies = [
     "boto3>=1.39.0",
     "rich>=13.7.0",
     "prompt_toolkit>=3.0.43",
+    "mcp>=2,<3",
 ]
 
 [project.optional-dependencies]

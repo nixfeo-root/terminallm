@@ -11,7 +11,10 @@ Include what you did, what happened, and the version (`terminallm --version`).
 ## What counts
 
 - A file tool reading or writing outside the working directory
-- A change or command running without the approval it should have required
+- A change, command, web request or MCP tool call running without the approval it should have required
+- `web_fetch` reaching localhost, a private network or a metadata endpoint
+- A project's `.mcp.json` server starting without the user's approval
+- A repository granting itself a saved permission
 - Credentials or conversation content written or sent somewhere undocumented
 
 ## What is by design

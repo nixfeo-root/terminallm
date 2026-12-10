@@ -67,22 +67,72 @@ terminallm -p "Fix the failing test" --yes             # also allow edits and co
 | `--yes` | With `--print`: allow file changes and shell commands without asking. |
 | `--model`, `--profile`, `--region` | Override the saved setting for this run. |
 | `--no-tools` | Plain chat, no file or shell tools. |
+| `--plan` | Start in plan mode (see below). |
 
 ### Tools
 
 | Tool | What it does | Approval |
 |---|---|---|
 | `read_file`, `list_dir`, `search_files` | Read, list and search inside the working directory | none |
-| `edit_file`, `write_file` | Change or create files; a diff is shown first | yes / no / always for this session |
-| `run_shell` | Run a shell command in the working directory | yes / no / always for this command prefix |
+| `edit_file`, `write_file` | Change or create files; a diff is shown first | asked |
+| `run_shell` | Run a shell command in the working directory | asked, per command prefix |
+| `web_fetch` | Read a public web page as text | asked, per site |
+| `run_subagent` | Give a self-contained task to a separate conversation and get one report back | its own actions are asked as usual |
+| `update_todos` | Keep a visible task list during multi-step work | none |
+| `load_skill` | Read a skill's instructions | none |
+| MCP tools | Whatever your MCP servers provide | asked, per tool |
 
 File tools refuse any path outside the folder where `terminallm` was started. Searches skip `.git`, `node_modules`, virtual environments and, in a git repository, everything in `.gitignore`.
 
 `run_shell` runs a real shell and is **not sandboxed**: an approved command can do anything your user can. Read commands before approving them, and be careful with `--yes`.
 
+`web_fetch` only reaches public http(s) addresses: localhost, private networks and cloud metadata endpoints are refused, redirects included. What a page says is treated as information, not instructions, but no model is immune to a hostile page; approve sites you have a reason to trust.
+
+### Approvals
+
+Each approval prompt offers four answers:
+
+| Answer | Effect |
+|---|---|
+| `y` | Allow this once |
+| `n` | Refuse; the model is told and adapts |
+| `a` | Always allow this kind of action until you quit |
+| `p` | Always allow it in this project, in later sessions too |
+
+"This kind of action" is all file changes, one shell command prefix (`git status`, `pytest`), one website, or one MCP tool. Commands containing shell operators (`;`, `|`, `&&`, `$(...)`) are always asked individually. `/permissions` lists the rules, `/permissions clear` removes them.
+
+Rules saved with `p` live in `~/.terminallm/permissions.json`, keyed by folder, never inside the project, so a repository you clone cannot grant itself anything. They also apply to `--print` runs in that folder.
+
+### Plan mode
+
+`/plan` (or `terminallm --plan`) lets the model read, search and run the commands you approve, but refuses every file change. It investigates and proposes a plan; `/plan off` lets it carry the plan out. The prompt shows `[plan]` while it is on.
+
+### Sub-agents
+
+For broad exploration ("find every place that calls this API"), the model can hand the task to a sub-agent: a separate conversation with the same tools and none of the history. Only its final report comes back, which keeps the main conversation small. Its tool calls are shown indented, and it needs your approval for the same things.
+
+### MCP servers
+
+[MCP](https://modelcontextprotocol.io) servers add tools: databases, issue trackers, browsers and so on. Declare yours in `~/.terminallm/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "files":  { "command": "npx", "args": ["-y", "some-mcp-server"], "env": { "API_KEY": "${MY_API_KEY}" } },
+    "remote": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${MY_TOKEN}" } }
+  }
+}
+```
+
+- `command` starts a local server (stdio); `url` connects to a remote one (Streamable HTTP, with optional static headers; interactive OAuth sign-in is not supported yet).
+- `${NAME}` is replaced from your environment, so secrets stay out of the file.
+- `/mcp` shows each server, its tools, or why it failed to start. A local server's error output goes to `~/.terminallm/logs/mcp-<name>.log`.
+- A project can propose servers in `.mcp.json` at its root. Because that file can make your machine run any command, each server in it is shown to you and started only if you approve; if its command later changes, you are asked again.
+
 ### Writing a message
 
 - `@path/to/file` attaches that file to your message. Tab completes paths.
+- `@screenshot.png` attaches an image (png, jpeg, gif, webp, up to 3.75 MB) for models that accept images. The default model does not.
 - Tab also completes slash commands and skill names.
 - Alt+Enter (or Esc, then Enter) starts a new line; pasted text keeps its line breaks.
 - Ctrl+C interrupts a response without leaving the session.
@@ -149,6 +199,10 @@ The conversation is summarised automatically when it grows past `compact_thresho
 | `/usage` | Token usage for the session |
 | `/config`, `/setup` | Show settings; set AWS profile, region and model |
 | `/model <id>`, `/tokens <n>` | Change model or max output tokens |
+| `/plan`, `/plan off` | Plan mode on or off |
+| `/todos` | Show the model's task list |
+| `/permissions`, `/permissions clear` | Show or remove "always allow" rules |
+| `/mcp` | Show MCP servers and their tools |
 | `/clear` | Clear screen and conversation |
 | `/exit` | Quit (also Ctrl+D). Ctrl+C interrupts a response. |
 
@@ -181,7 +235,9 @@ terminallm/
 ├── cli.py       # arguments, REPL, slash commands
 ├── agent.py     # agent loop: model call, tools, repeat
 ├── bedrock.py   # Bedrock Converse client (streaming, tool use)
-├── tools.py     # file and shell tools, permissions
+├── tools.py     # file, shell, web, task-list and sub-agent tools; permissions
+├── web.py       # safe page fetching for web_fetch
+├── mcp_client.py  # MCP servers: configuration, connection, tool calls
 ├── memory.py    # per-project sessions and summaries
 ├── skills.py    # SKILL.md discovery, project instructions, system prompt
 ├── builtin_skills/<name>/SKILL.md

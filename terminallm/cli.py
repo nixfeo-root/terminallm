@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import atexit
+import json
 import sys
 import time
 from pathlib import Path
@@ -25,7 +27,7 @@ from .skills import (
     make_custom_skill,
     render_command,
 )
-from .tools import PermissionStore, Permissions, ToolBox
+from .tools import ApprovalRequest, PermissionStore, Permissions, ToolBox
 
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
@@ -77,6 +79,7 @@ class AppState:
         self.permissions = permissions
         self.permissions.plan_mode = plan
         self.sub_events: AgentEvents = AgentEvents()
+        self.mcp = None
         self.toolbox = ToolBox(
             self.workdir, permissions, int(self.cfg.get("shell_timeout") or 120), skills=self.skills
         )
@@ -125,6 +128,64 @@ class AppState:
             skills_index=self.skills.index(), instructions=self.instructions,
             plan_mode=self.permissions.plan_mode,
         )
+
+    # ── MCP servers ──────────────────────────────────────────────────────────
+
+    def start_mcp(self) -> list[str]:
+        """Start configured MCP servers and expose their tools. Returns messages
+        for the user (problems, refusals). Project servers need approval."""
+        from . import mcp_client
+
+        configs, notes = mcp_client.load_server_configs(self.workdir)
+        approved = []
+        for cfg in configs:
+            if cfg.source == "project":
+                request = ApprovalRequest(
+                    kind="mcp-server",
+                    title=f"Start the MCP server '{cfg.name}' proposed by this project (.mcp.json)",
+                    preview=cfg.summary(), lexer="bash",
+                    reason="It runs on your machine with your rights. Approve only if you trust this project.",
+                    always_key=cfg.approval_key(), always_label="this server", default=False,
+                )
+                if not self.permissions.approve(request):
+                    notes.append(f"MCP server '{cfg.name}' from .mcp.json was not started (not approved).")
+                    continue
+            approved.append(cfg)
+        if not approved:
+            return notes
+        try:
+            self.mcp = mcp_client.McpManager(self.workdir)
+            self.mcp.start(approved)
+        except ImportError:
+            self.mcp = None
+            return notes + ["MCP servers are configured but the 'mcp' package is missing: pip install mcp"]
+        atexit.register(self.close_mcp)
+        for name, _, error, _ in self.mcp.status():
+            if error:
+                notes.append(f"MCP server '{name}' failed to start: {error}")
+        for tool in self.mcp.tools():
+            self.toolbox.external_specs.append(tool.spec())
+            self.toolbox.external_handlers[tool.full_name] = self._mcp_handler(tool)
+        self.agent.tool_specs = self.toolbox.specs()
+        return notes
+
+    def _mcp_handler(self, tool):
+        def call(arguments: dict) -> tuple[str, bool]:
+            request = ApprovalRequest(
+                kind="mcp", title=f"Use the MCP tool {tool.server} / {tool.name}",
+                preview=json.dumps(arguments, indent=2, ensure_ascii=False)[:2000] or "{}", lexer="json",
+                always_key=f"mcp:{tool.server}/{tool.name}", always_label="this tool", default=True,
+            )
+            if not self.permissions.approve(request):
+                return f"Error: {self.permissions.denial_message()} The tool was not called.", True
+            return self.mcp.call(tool, arguments)
+
+        return call
+
+    def close_mcp(self) -> None:
+        if self.mcp is not None:
+            self.mcp.close()
+            self.mcp = None
 
     def run_subagent(self, task: str) -> str:
         """Run a task in a separate conversation and return its final report."""
@@ -330,6 +391,9 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
             session_only = sorted(state.permissions.always - state.permissions.saved)
             ui.print_permission_rules(session_only, saved)
 
+    elif verb == "/mcp":
+        ui.print_mcp_status(state.mcp.status() if state.mcp else [])
+
     elif verb == "/memory":
         if arg.lower() == "clear":
             everything = len(parts) > 2 and parts[2].lower() == "all"
@@ -481,6 +545,10 @@ def run_interactive(saved_cfg: dict, overrides: dict, resume: bool, plan: bool =
     events = ui.TerminalEvents()
 
     ui.print_banner()
+    for note in state.start_mcp():
+        ui.print_warning(note)
+    if state.mcp:
+        ui.print_info(f"MCP tools available: {len(state.mcp.tools())}  (/mcp for details)")
     ui.print_info(f"Working directory: {state.workdir}")
     for label, _ in state.instructions:
         ui.print_info(f"Loaded {label}")
@@ -586,8 +654,13 @@ def run_print(
         saved_cfg, overrides, Path.cwd(), permissions, resume=resume, persist_resume=resume, plan=plan,
     )
     state.sub_events = PrintEvents(prefix="[subagent] ", show_text=False)
+    for note in state.start_mcp():
+        ui.print_warning(note)
     prompt, _, images = state.toolbox.expand_mentions(prompt)
-    result = send(prompt, state, PrintEvents(), attachments=images)
+    try:
+        result = send(prompt, state, PrintEvents(), attachments=images)
+    finally:
+        state.close_mcp()
     return 0 if result is not None and not result.hit_turn_limit else 1
 
 

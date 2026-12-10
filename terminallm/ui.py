@@ -370,7 +370,25 @@ def print_permission_rules(session_only: list[str], saved: list[str]) -> None:
     console.print("[dim]/permissions clear removes them all.[/dim]")
 
 
+def print_mcp_status(status: list[tuple[str, str, str, list[str]]]) -> None:
+    if not status:
+        print_info(
+            "No MCP server running. Declare yours in ~/.terminallm/mcp.json, or a project's "
+            "in .mcp.json at its root, then restart."
+        )
+        return
+    for name, source, error, tools in status:
+        if error:
+            console.print(f"  [red]✗ {escape(name)}[/red] [dim]({source})[/dim]  {escape(error)}")
+        else:
+            console.print(f"  [green]✓ {escape(name)}[/green] [dim]({source}, {len(tools)} tools)[/dim]")
+            if tools:
+                console.print(f"    [dim]{escape(', '.join(tools))}[/dim]")
+
+
 def describe_rule(rule: str) -> str:
+    if rule.startswith("mcpserver:"):
+        return f"start the project's MCP server '{rule.split(':')[1]}'"
     kind, _, target = rule.partition(":")
     if kind == "write":
         return "create and change files"
