@@ -413,7 +413,7 @@ class ToolBox:
                     continue
                 try:
                     path = self.safe_path(candidate)
-                    if not path.is_file() or not _is_listed(path):
+                    if not path.is_file() or not _is_listed(self.workdir / candidate):
                         continue
                     image_format = IMAGE_FORMATS.get(path.suffix.lower())
                     if image_format:
@@ -687,8 +687,9 @@ class ToolBox:
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 def _is_listed(path: Path) -> bool:
-    """True when the folder really lists a file under this name. Windows opens
-    "notes.txt." as notes.txt, so existence alone does not prove the name."""
+    """True when the folder really lists an entry under this name, as typed
+    (not resolved). Windows opens "notes.txt." as notes.txt, and resolving
+    drops the dot, so existence alone does not prove the name."""
     wanted = path.name.casefold()
     try:
         return any(name.casefold() == wanted for name in os.listdir(path.parent))
