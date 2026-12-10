@@ -1,4 +1,4 @@
-# Contributing to ErgoTerminal
+# Contributing to TerminaLLM
 
 Thanks for your interest.
 
@@ -23,7 +23,7 @@ The test suite uses a fake Bedrock client: it needs no AWS account and makes no 
 
 ## Adding a built-in skill
 
-Create `ergoterminal/builtin_skills/<name>/SKILL.md`:
+Create `terminallm/builtin_skills/<name>/SKILL.md`:
 
 ```markdown
 ---
@@ -39,7 +39,7 @@ Names are lowercase letters, digits, `-` and `_`. The description is what the mo
 
 ## Adding a tool
 
-In `ergoterminal/tools.py`: add a spec to `TOOL_SPECS`, a method on `ToolBox`, and register it in `ToolBox.__init__`. Rules:
+In `terminallm/tools.py`: add a spec to `TOOL_SPECS`, a method on `ToolBox`, and register it in `ToolBox.__init__`. Rules:
 
 - resolve every path with `ToolBox.safe_path`;
 - anything that changes files or runs code must go through `Permissions.approve`;
@@ -60,7 +60,7 @@ Open an issue with:
 
 1. What you ran and what you expected
 2. The full error message (remove account IDs and anything sensitive)
-3. OS, Python version (`python3 --version`), `ergo --version`, model ID and region
+3. OS, Python version (`python3 --version`), `terminallm --version`, model ID and region
 
 ## Discuss first
 

@@ -1,6 +1,6 @@
-"""Configuration: a small JSON file under ~/.ergoterminal.
+"""Configuration: a small JSON file under ~/.terminallm.
 
-AWS credentials are never read, written or stored here. ErgoTerminal relies on
+AWS credentials are never read, written or stored here. TerminaLLM relies on
 the standard AWS credential chain (environment, SSO, profiles, roles).
 """
 
@@ -30,8 +30,8 @@ DEFAULT_CONFIG: dict = {
 
 
 def config_dir() -> Path:
-    override = os.environ.get("ERGOTERMINAL_HOME")
-    return Path(override).expanduser() if override else Path.home() / ".ergoterminal"
+    override = os.environ.get("TERMINALLM_HOME")
+    return Path(override).expanduser() if override else Path.home() / ".terminallm"
 
 
 def config_file() -> Path:

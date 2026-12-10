@@ -1,6 +1,6 @@
 """Cross-session memory, scoped per project (working directory).
 
-Stored locally under ~/.ergoterminal/memory. Only a text transcript is kept:
+Stored locally under ~/.terminallm/memory. Only a text transcript is kept:
 tool results (file contents, command output) are not written to disk.
 """
 

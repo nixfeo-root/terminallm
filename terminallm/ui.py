@@ -36,14 +36,9 @@ def set_console(new_console: Console) -> None:
 
 PT_STYLE = Style.from_dict({"prompt": "ansicyan bold"})
 
-BANNER = """[bold cyan]
-  ███████╗██████╗  ██████╗  ██████╗
-  ██╔════╝██╔══██╗██╔════╝ ██╔═══██╗
-  █████╗  ██████╔╝██║  ███╗██║   ██║
-  ██╔══╝  ██╔══██╗██║   ██║██║   ██║
-  ███████╗██║  ██║╚██████╔╝╚██████╔╝
-  ╚══════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝
-[/bold cyan][dim]  ErgoTerminal · agent CLI for Amazon Bedrock[/dim]
+BANNER = """
+[bold cyan]  ▌ Termina[/bold cyan][bold white]LLM[/bold white]
+[dim]  ▌ agent CLI for Amazon Bedrock · terminallm.com[/dim]
 """
 
 HELP_TEXT = """
@@ -86,7 +81,7 @@ HELP_TEXT = """
   /tokens <n>         Change max output tokens
 
 [dim]Ctrl+C interrupts a response. Use ↑↓ for input history.
-Start with `ergo --continue` to pick up the last conversation in this folder.[/dim]
+Start with `terminallm --continue` to pick up the last conversation in this folder.[/dim]
 """
 
 
@@ -146,8 +141,8 @@ def print_skills_table(skills: list, active: Optional[str] = None) -> None:
     console.print(table)
     console.print(
         "[dim]The model loads a skill by itself when a task matches. /skill <name> pins one for "
-        "the whole session.\nAdd your own: ~/.ergoterminal/skills/<name>/SKILL.md or "
-        ".ergo/skills/<name>/SKILL.md in a project.[/dim]"
+        "the whole session.\nAdd your own: ~/.terminallm/skills/<name>/SKILL.md or "
+        ".terminallm/skills/<name>/SKILL.md in a project.[/dim]"
     )
 
 
@@ -350,8 +345,8 @@ def get_prompt_session() -> PromptSession:
 
 def get_prompt_text(skill_name: Optional[str] = None) -> HTML:
     if skill_name:
-        return HTML(f"<prompt>ergo</prompt> [{skill_name}] <ansiyellow>›</ansiyellow> ")
-    return HTML("<prompt>ergo</prompt> <ansiyellow>›</ansiyellow> ")
+        return HTML(f"<prompt>terminallm</prompt> [{skill_name}] <ansiyellow>›</ansiyellow> ")
+    return HTML("<prompt>terminallm</prompt> <ansiyellow>›</ansiyellow> ")
 
 
 def read_multiline_input(session: PromptSession) -> str:

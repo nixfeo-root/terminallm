@@ -1,6 +1,6 @@
-# ErgoTerminal
+# TerminaLLM
 
-An agent CLI for [Amazon Bedrock](https://aws.amazon.com/bedrock/). Run `ergo` in a project folder and work with a model that can read, search and edit your files and run commands, with your approval.
+An agent CLI for [Amazon Bedrock](https://aws.amazon.com/bedrock/). Run `terminallm` in a project folder and work with a model that can read, search and edit your files and run commands, with your approval.
 
 The default model is `us.amazon.ergo-1.0`. Any Bedrock model that supports the Converse API works; file and shell tools need a model that supports tool use.
 
@@ -19,12 +19,18 @@ cd terminalllm
 pipx install .          # or: pip install .
 ```
 
+This installs the `terminallm` command and its short form `tllm`.
+
+```bash
+terminallm --version
+```
+
 ## AWS access
 
-ErgoTerminal never asks for, reads or stores AWS keys. It uses the standard AWS credential chain, so whatever already works with the AWS CLI works here:
+TerminaLLM never asks for, reads or stores AWS keys. It uses the standard AWS credential chain, so whatever already works with the AWS CLI works here:
 
 - IAM Identity Center: `aws configure sso`, then `aws sso login`
-- a named profile: `ergo --profile my-profile` (or `AWS_PROFILE`)
+- a named profile: `terminallm --profile my-profile` (or `AWS_PROFILE`)
 - environment variables, or an IAM role
 - a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK`
 
@@ -47,11 +53,11 @@ Narrow `Resource` to the models you use. `/models` additionally needs `bedrock:L
 
 ```bash
 cd my-project
-ergo                                   # interactive session in this folder
-ergo --continue                        # pick up the last conversation in this folder
-ergo --model <model-id> --region eu-west-1
-ergo -p "Summarize what this repo does"          # one prompt, answer on stdout
-ergo -p "Fix the failing test" --yes             # also allow edits and commands
+terminallm                                   # interactive session in this folder
+terminallm --continue                        # pick up the last conversation in this folder
+terminallm --model <model-id> --region eu-west-1
+terminallm -p "Summarize what this repo does"          # one prompt, answer on stdout
+terminallm -p "Fix the failing test" --yes             # also allow edits and commands
 ```
 
 | Option | Effect |
@@ -70,7 +76,7 @@ ergo -p "Fix the failing test" --yes             # also allow edits and commands
 | `edit_file`, `write_file` | Change or create files; a diff is shown first | yes / no / always for this session |
 | `run_shell` | Run a shell command in the working directory | yes / no / always for this command prefix |
 
-File tools refuse any path outside the folder where `ergo` was started. Searches skip `.git`, `node_modules`, virtual environments and, in a git repository, everything in `.gitignore`.
+File tools refuse any path outside the folder where `terminallm` was started. Searches skip `.git`, `node_modules`, virtual environments and, in a git repository, everything in `.gitignore`.
 
 `run_shell` runs a real shell and is **not sandboxed**: an approved command can do anything your user can. Read commands before approving them, and be careful with `--yes`.
 
@@ -89,17 +95,17 @@ Entries go in CHANGELOG.md, newest first, one line each: `<date> - <summary>`.
 
 | Where | Scope |
 |---|---|
-| `.ergo/skills/<name>/SKILL.md` in a project | that project (commit it to share with your team) |
-| `~/.ergoterminal/skills/<name>/SKILL.md` | all your projects |
+| `.terminallm/skills/<name>/SKILL.md` in a project | that project (commit it to share with your team) |
+| `~/.terminallm/skills/<name>/SKILL.md` | all your projects |
 | built in | `code`, `review`, `explain`, `shell`, `architect`, `debug` |
 
 A project skill overrides a user skill of the same name, which overrides a built-in one. Only names and descriptions are sent with every request; the model loads a skill's instructions when a task matches its description, so write the description as "when to use this". `/skill <name>` pins a skill for the whole session.
 
 ### Project instructions
 
-Put standing instructions for a project in `ERGO.md` at its root (`AGENTS.md` is used if there is no `ERGO.md`): conventions, commands to run tests, things never to touch. Your own instructions for every project go in `~/.ergoterminal/ERGO.md`. Both are sent with every request.
+Put standing instructions for a project in `TERMINALLM.md` at its root (`AGENTS.md` is used if there is no `TERMINALLM.md`): conventions, commands to run tests, things never to touch. Your own instructions for every project go in `~/.terminallm/TERMINALLM.md`. Both are sent with every request.
 
-Skills and instruction files are instructions to the model. In a repository you did not write, read `ERGO.md`, `AGENTS.md` and `.ergo/skills/` before starting `ergo` there.
+Skills and instruction files are instructions to the model. In a repository you did not write, read `TERMINALLM.md`, `AGENTS.md` and `.terminallm/skills/` before starting `terminallm` there.
 
 ### Long conversations
 
@@ -130,13 +136,13 @@ The conversation is summarised automatically when it grows past `compact_thresho
 
 - Within a session, the full conversation including tool calls and results stays in context.
 - When a session ends, the model writes a short summary. Summaries are kept **per working directory** and added to the system prompt of later sessions in the same folder.
-- For `ergo --continue`, the last conversation of each working directory is kept in full, **including tool results** (file contents, command output), in `~/.ergoterminal/memory/resume/` with owner-only permissions. It is replaced at each turn and deleted by `/clear`.
-- Everything is stored locally in `~/.ergoterminal/` (override with `ERGOTERMINAL_HOME`). Session history keeps the text of the conversation, not tool results. Conversation content is sent to Amazon Bedrock in your AWS account, and nowhere else.
-- Turn all of this off with `"memory_enabled": false` in `~/.ergoterminal/config.json`.
+- For `terminallm --continue`, the last conversation of each working directory is kept in full, **including tool results** (file contents, command output), in `~/.terminallm/memory/resume/` with owner-only permissions. It is replaced at each turn and deleted by `/clear`.
+- Everything is stored locally in `~/.terminallm/` (override with `TERMINALLM_HOME`). Session history keeps the text of the conversation, not tool results. Conversation content is sent to Amazon Bedrock in your AWS account, and nowhere else.
+- Turn all of this off with `"memory_enabled": false` in `~/.terminallm/config.json`.
 
 ## Settings
 
-`~/.ergoterminal/config.json`, also shown by `/config`:
+`~/.terminallm/config.json`, also shown by `/config`:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -151,7 +157,7 @@ The conversation is summarised automatically when it grows past `compact_thresho
 ## Project layout
 
 ```
-ergoterminal/
+terminallm/
 ├── cli.py       # arguments, REPL, slash commands
 ├── agent.py     # agent loop: model call, tools, repeat
 ├── bedrock.py   # Bedrock Converse client (streaming, tool use)
@@ -159,7 +165,7 @@ ergoterminal/
 ├── memory.py    # per-project sessions and summaries
 ├── skills.py    # SKILL.md discovery, project instructions, system prompt
 ├── builtin_skills/<name>/SKILL.md
-├── config.py    # ~/.ergoterminal/config.json
+├── config.py    # ~/.terminallm/config.json
 └── ui.py        # terminal rendering (Rich, prompt_toolkit)
 tests/           # pytest suite, no network access needed
 ```

@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from ergoterminal.tools import (
+from terminallm.tools import (
     MAX_RESULT_CHARS, Permissions, ToolBox, ToolError, shell_always_key,
 )
 

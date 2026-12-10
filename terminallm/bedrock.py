@@ -23,9 +23,9 @@ from botocore.exceptions import (
 from .config import DEFAULT_MODEL, DEFAULT_REGION
 
 CREDENTIALS_HELP = (
-    "No AWS credentials found. ErgoTerminal uses the standard AWS credential chain:\n"
+    "No AWS credentials found. TerminaLLM uses the standard AWS credential chain:\n"
     "  - AWS IAM Identity Center:  aws configure sso   then   aws sso login\n"
-    "  - a named profile:          ergo --profile <name>   (or AWS_PROFILE)\n"
+    "  - a named profile:          terminallm --profile <name>   (or AWS_PROFILE)\n"
     "  - environment variables:    AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN\n"
     "  - a Bedrock API key:        AWS_BEARER_TOKEN_BEDROCK"
 )

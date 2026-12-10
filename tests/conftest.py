@@ -1,6 +1,6 @@
 import pytest
 
-from ergoterminal.bedrock import BedrockClient
+from terminallm.bedrock import BedrockClient
 
 
 class FakeRuntime:
@@ -78,5 +78,5 @@ def make_client():
 
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
-    """Never touch the real ~/.ergoterminal."""
-    monkeypatch.setenv("ERGOTERMINAL_HOME", str(tmp_path / "ergo-home"))
+    """Never touch the real ~/.terminallm."""
+    monkeypatch.setenv("TERMINALLM_HOME", str(tmp_path / "tllm-home"))

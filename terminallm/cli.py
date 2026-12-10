@@ -1,4 +1,4 @@
-"""ErgoTerminal command line: arguments, REPL and slash commands."""
+"""TerminaLLM command line: arguments, REPL and slash commands."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from .tools import Permissions, ToolBox
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        prog="ergo",
+        prog="terminallm",
         description="Agent CLI for Amazon Bedrock. Run it from the folder you want to work in.",
     )
     p.add_argument("-p", "--print", dest="prompt", metavar="PROMPT",
@@ -34,7 +34,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p.add_argument("--profile", help="AWS profile name (this run only)")
     p.add_argument("--region", help="AWS region (this run only)")
     p.add_argument("--no-tools", action="store_true", help="disable file and shell tools")
-    p.add_argument("--version", action="version", version=f"ergoterminal {__version__}")
+    p.add_argument("--version", action="version", version=f"terminallm {__version__}")
     return p.parse_args(argv)
 
 
@@ -109,7 +109,7 @@ class AppState:
         )
 
     def checkpoint(self) -> None:
-        """Keep the conversation on disk so `ergo --continue` can pick it up."""
+        """Keep the conversation on disk so `terminallm --continue` can pick it up."""
         if self.persist_resume:
             try:
                 memory.save_resume(str(self.workdir), self.agent.messages)
@@ -338,7 +338,7 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
 def run_setup(state: AppState) -> None:
     """Pick AWS profile, region and model. Credentials themselves stay with AWS tooling."""
     ui.print_info(
-        "ErgoTerminal never stores credentials. It uses the AWS credential chain "
+        "TerminaLLM never stores credentials. It uses the AWS credential chain "
         "(SSO, profiles, environment variables, roles)."
     )
     current = state.cfg
@@ -435,7 +435,7 @@ def run_interactive(saved_cfg: dict, overrides: dict, resume: bool) -> int:
                 warning = state.save_session(summarize=False) or "Summary skipped."
             if warning:
                 ui.print_warning(warning)
-            ui.print_success("Session saved. Continue it later with: ergo --continue")
+            ui.print_success("Session saved. Continue it later with: terminallm --continue")
     return 0
 
 

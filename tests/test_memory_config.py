@@ -1,10 +1,10 @@
 import json
 
-from ergoterminal import memory
-from ergoterminal.bedrock import BedrockClient, clean_content
-from ergoterminal.cli import parse_args
-from ergoterminal.config import DEFAULT_CONFIG, config_file, load_config, save_config
-from ergoterminal.skills import SkillRegistry, build_system_prompt
+from terminallm import memory
+from terminallm.bedrock import BedrockClient, clean_content
+from terminallm.cli import parse_args
+from terminallm.config import DEFAULT_CONFIG, config_file, load_config, save_config
+from terminallm.skills import SkillRegistry, build_system_prompt
 
 
 def _messages():

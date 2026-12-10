@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ergoterminal"
+name = "terminallm"
 dynamic = ["version"]
 description = "Agent CLI for Amazon Bedrock: work on local folders with tools, skills and memory"
 readme = "README.md"
@@ -30,7 +30,8 @@ dependencies = [
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
-ergo = "ergoterminal.cli:main"
+terminallm = "terminallm.cli:main"
+tllm = "terminallm.cli:main"
 
 [project.urls]
 Homepage = "https://terminallm.com"
@@ -38,13 +39,13 @@ Repository = "https://github.com/nixfeo-root/terminalllm"
 Issues = "https://github.com/nixfeo-root/terminalllm/issues"
 
 [tool.setuptools]
-packages = ["ergoterminal"]
+packages = ["terminallm"]
 
 [tool.setuptools.package-data]
-ergoterminal = ["builtin_skills/*/SKILL.md"]
+terminallm = ["builtin_skills/*/SKILL.md"]
 
 [tool.setuptools.dynamic]
-version = { attr = "ergoterminal.__version__" }
+version = { attr = "terminallm.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

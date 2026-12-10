@@ -3,15 +3,15 @@
 import json
 from pathlib import Path
 
-from ergoterminal import memory
-from ergoterminal.agent import COMPACT_PREFIX, Agent, render_conversation
-from ergoterminal.bedrock import BedrockClient
-from ergoterminal.cli import AppState, parse_args
-from ergoterminal.config import DEFAULT_CONFIG, config_dir
-from ergoterminal.skills import (
+from terminallm import memory
+from terminallm.agent import COMPACT_PREFIX, Agent, render_conversation
+from terminallm.bedrock import BedrockClient
+from terminallm.cli import AppState, parse_args
+from terminallm.config import DEFAULT_CONFIG, config_dir
+from terminallm.skills import (
     SkillRegistry, build_system_prompt, load_instructions, parse_skill_text,
 )
-from ergoterminal.tools import Permissions, ToolBox
+from terminallm.tools import Permissions, ToolBox
 
 from .conftest import tool_use
 from .test_agent import SPECS, assert_valid_history, echo
@@ -46,7 +46,7 @@ def test_project_skill_overrides_user_and_builtin(tmp_path):
     write_skill(config_dir() / "skills", "mine", "---\ndescription: my skill\n---\nMINE BODY")
     assert SkillRegistry(tmp_path).get("review").source == "user"
 
-    write_skill(tmp_path / ".ergo" / "skills", "review", "---\ndescription: project review\n---\nPROJECT BODY")
+    write_skill(tmp_path / ".terminallm" / "skills", "review", "---\ndescription: project review\n---\nPROJECT BODY")
     reg = SkillRegistry(tmp_path)
     assert reg.get("review").system_prompt == "PROJECT BODY" and reg.get("review").source == "project"
     assert reg.get("mine").source == "user" and reg.get("code").source == "builtin"
@@ -54,7 +54,7 @@ def test_project_skill_overrides_user_and_builtin(tmp_path):
 
 
 def test_load_skill_tool_and_specs(tmp_path):
-    write_skill(tmp_path / ".ergo" / "skills", "deploy", "---\ndescription: deploy it\n---\nRun the checklist.")
+    write_skill(tmp_path / ".terminallm" / "skills", "deploy", "---\ndescription: deploy it\n---\nRun the checklist.")
     box = ToolBox(tmp_path, Permissions(mode="deny"), skills=SkillRegistry(tmp_path))
     assert "load_skill" in [s["toolSpec"]["name"] for s in box.specs()]
     text, is_error = box.dispatch("load_skill", {"name": "deploy"})
@@ -68,7 +68,7 @@ def test_load_skill_tool_and_specs(tmp_path):
 
 
 def test_system_prompt_lists_skills_without_their_bodies(tmp_path):
-    write_skill(tmp_path / ".ergo" / "skills", "deploy", "---\ndescription: deploy it\n---\nSECRET-BODY")
+    write_skill(tmp_path / ".terminallm" / "skills", "deploy", "---\ndescription: deploy it\n---\nSECRET-BODY")
     reg = SkillRegistry(tmp_path)
     prompt = build_system_prompt(workdir=tmp_path, tools_enabled=True, skills_index=reg.index())
     assert "- deploy: deploy it" in prompt and "load_skill" in prompt and "SECRET-BODY" not in prompt
@@ -79,14 +79,14 @@ def test_system_prompt_lists_skills_without_their_bodies(tmp_path):
 
 # ── Instructions ─────────────────────────────────────────────────────────────
 
-def test_instructions_user_then_project_and_ergo_md_wins(tmp_path):
+def test_instructions_user_then_project_and_own_file_wins(tmp_path):
     assert load_instructions(tmp_path) == []
     (tmp_path / "AGENTS.md").write_text("Use tabs.")
     assert load_instructions(tmp_path) == [("project instructions (AGENTS.md)", "Use tabs.")]
 
-    (tmp_path / "ERGO.md").write_text("Use spaces.")
+    (tmp_path / "TERMINALLM.md").write_text("Use spaces.")
     config_dir().mkdir(parents=True, exist_ok=True)
-    (config_dir() / "ERGO.md").write_text("Answer briefly.")
+    (config_dir() / "TERMINALLM.md").write_text("Answer briefly.")
     found = load_instructions(tmp_path)
     assert [text for _, text in found] == ["Answer briefly.", "Use spaces."]
 
@@ -144,7 +144,7 @@ def test_render_conversation_clips_long_results_and_keeps_the_end():
 
 def test_auto_compaction_before_a_turn(make_client, tmp_path, monkeypatch):
     client, runtime = make_client([([{"text": "the summary"}], "end_turn"), ([{"text": "ok"}], "end_turn")])
-    from ergoterminal import cli
+    from terminallm import cli
 
     state = AppState(dict(DEFAULT_CONFIG, compact_threshold=100), {}, tmp_path, Permissions(mode="deny"))
     state.agent.client = state.client = client
@@ -190,7 +190,7 @@ def test_resume_ignores_a_damaged_file():
 
 
 def test_continue_flag_restores_the_conversation(make_client, tmp_path):
-    from ergoterminal import cli
+    from terminallm import cli
 
     client, runtime = make_client([([{"text": "first answer"}], "end_turn"), ([{"text": "second"}], "end_turn")])
     first = AppState(dict(DEFAULT_CONFIG), {}, tmp_path, Permissions(mode="deny"))
@@ -209,7 +209,7 @@ def test_continue_flag_restores_the_conversation(make_client, tmp_path):
 
 
 def test_memory_disabled_writes_nothing(make_client, tmp_path):
-    from ergoterminal import cli
+    from terminallm import cli
 
     client, _ = make_client([([{"text": "x"}], "end_turn")])
     state = AppState(dict(DEFAULT_CONFIG, memory_enabled=False), {}, tmp_path, Permissions(mode="deny"))

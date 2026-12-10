@@ -1,4 +1,4 @@
-# Environnement virtuel
+# Virtual environment
 .venv/
 venv/
 env/
@@ -36,6 +36,4 @@ htmlcov/
 # Logs
 *.log
 
-# Note : ~/.aws/ et ~/.ergoterminal/ sont en dehors du repo et
-# ne sont jamais trackés — pas besoin de les lister ici.
 .ruff_cache/

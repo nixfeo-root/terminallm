@@ -11,9 +11,9 @@ A skill is a folder containing a SKILL.md file:
 Skills are looked up in three places; a later one overrides an earlier one
 with the same name:
 
-    1. built-in     ergoterminal/builtin_skills/<name>/SKILL.md
-    2. user         ~/.ergoterminal/skills/<name>/SKILL.md
-    3. project      <working directory>/.ergo/skills/<name>/SKILL.md
+    1. built-in     terminallm/builtin_skills/<name>/SKILL.md
+    2. user         ~/.terminallm/skills/<name>/SKILL.md
+    3. project      <working directory>/.terminallm/skills/<name>/SKILL.md
 
 Only names and descriptions go into the system prompt. The model reads a
 skill's full text with the load_skill tool when a task calls for it; the user
@@ -97,7 +97,7 @@ class SkillRegistry:
         skills = load_skills_from(BUILTIN_DIR, "builtin")
         skills.update(load_skills_from(config_dir() / "skills", "user"))
         if self.workdir:
-            skills.update(load_skills_from(self.workdir / ".ergo" / "skills", "project"))
+            skills.update(load_skills_from(self.workdir / ".terminallm" / "skills", "project"))
         self._skills = skills
 
     def get(self, name: str) -> Optional[Skill]:
@@ -120,15 +120,15 @@ def make_custom_skill(prompt: str) -> Skill:
 
 # ── Project instructions ─────────────────────────────────────────────────────
 
-INSTRUCTION_FILES = ("ERGO.md", "AGENTS.md")
+INSTRUCTION_FILES = ("TERMINALLM.md", "AGENTS.md")
 MAX_INSTRUCTION_CHARS = 20_000
 
 
 def load_instructions(workdir: Optional[Path]) -> list[tuple[str, str]]:
     """Standing instructions as (label, text): the user's own file first
-    (~/.ergoterminal/ERGO.md), then the project's (ERGO.md, else AGENTS.md)."""
+    (~/.terminallm/TERMINALLM.md), then the project's (TERMINALLM.md, else AGENTS.md)."""
     found: list[tuple[str, str]] = []
-    candidates = [("your instructions", [config_dir() / "ERGO.md"])]
+    candidates = [("your instructions", [config_dir() / "TERMINALLM.md"])]
     if workdir:
         candidates.append(("project instructions", [Path(workdir) / n for n in INSTRUCTION_FILES]))
     for label, paths in candidates:
@@ -148,7 +148,7 @@ def load_instructions(workdir: Optional[Path]) -> list[tuple[str, str]]:
 # ── System prompt ────────────────────────────────────────────────────────────
 
 BASE_PROMPT = (
-    "You are ErgoTerminal, an AI assistant running in the user's terminal through "
+    "You are an AI assistant running inside TerminaLLM, a terminal agent for "
     "Amazon Bedrock. You help with software and technical work in the user's project. "
     "Be direct and precise, and prefer concrete answers."
 )

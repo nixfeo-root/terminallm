@@ -1,7 +1,7 @@
 import pytest
 from botocore.exceptions import ClientError
 
-from ergoterminal.agent import EMPTY_RESPONSE, INTERRUPTED, Agent, AgentEvents
+from terminallm.agent import EMPTY_RESPONSE, INTERRUPTED, Agent, AgentEvents
 
 from .conftest import tool_use
 
