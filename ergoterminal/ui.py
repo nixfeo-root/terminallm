@@ -1,0 +1,362 @@
+"""Terminal interface (Rich + prompt_toolkit)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+from prompt_toolkit import PromptSession
+from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
+from prompt_toolkit.formatted_text import HTML
+from prompt_toolkit.history import FileHistory
+from prompt_toolkit.styles import Style
+from rich.console import Console, ConsoleOptions, RenderResult
+from rich.live import Live
+from rich.markdown import Markdown
+from rich.markup import escape
+from rich.panel import Panel
+from rich.prompt import Prompt
+from rich.rule import Rule
+from rich.segment import Segment
+from rich.spinner import Spinner
+from rich.syntax import Syntax
+from rich.table import Table
+
+from .agent import AgentEvents
+from .config import config_dir, ensure_dirs
+from .tools import ApprovalRequest
+
+console = Console()
+
+
+def set_console(new_console: Console) -> None:
+    global console
+    console = new_console
+
+
+PT_STYLE = Style.from_dict({"prompt": "ansicyan bold"})
+
+BANNER = """[bold cyan]
+  ███████╗██████╗  ██████╗  ██████╗
+  ██╔════╝██╔══██╗██╔════╝ ██╔═══██╗
+  █████╗  ██████╔╝██║  ███╗██║   ██║
+  ██╔══╝  ██╔══██╗██║   ██║██║   ██║
+  ███████╗██║  ██║╚██████╔╝╚██████╔╝
+  ╚══════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝
+[/bold cyan][dim]  ErgoTerminal · agent CLI for Amazon Bedrock[/dim]
+"""
+
+HELP_TEXT = """
+[bold cyan]Commands[/bold cyan]
+
+[bold white]General[/bold white]
+  /help               Show this help
+  /exit, /quit        Quit (Ctrl+D also works)
+  /clear              Clear the screen and the conversation
+  /usage              Token usage for this session
+
+[bold white]Skills[/bold white]
+  /skill              List available skills
+  /skill <name>       Activate a skill (e.g. /skill code)
+  /skill off          Deactivate the current skill
+  /skill custom <prompt>   Use a one-off custom skill
+
+[bold white]Tools[/bold white]
+  /tools              Show tool status and working directory
+  /tools on|off       Enable or disable file and shell tools
+
+[bold white]Prompt[/bold white]
+  /system <prompt>    Set a system prompt for this session
+  /system off         Remove it
+  /file <path>        Send a file's content to the model
+  /paste              Multi-line input (finish with @@ on its own line)
+
+[bold white]Memory[/bold white] (per working directory)
+  /memory             Show the memory injected for this project
+  /memory clear       Clear this project's long-term memory
+  /memory clear all   Clear long-term memory for every project
+  /history            Recent sessions in this project
+
+[bold white]Configuration[/bold white]
+  /config             Show the current configuration
+  /setup              Set AWS profile, region and model
+  /model <id>         Change the Bedrock model
+  /tokens <n>         Change max output tokens
+
+[dim]Ctrl+C interrupts a response. Use ↑↓ for input history.[/dim]
+"""
+
+
+# ── Simple output helpers ────────────────────────────────────────────────────
+
+def print_banner() -> None:
+    console.print(BANNER)
+
+
+def print_help() -> None:
+    console.print(Panel(HELP_TEXT, border_style="cyan", padding=(0, 1)))
+
+
+def print_rule(title: str = "", style: str = "dim") -> None:
+    console.print(Rule(title, style=style))
+
+
+def print_error(msg: str) -> None:
+    console.print(f"[bold red]✗[/bold red] {escape(str(msg))}")
+
+
+def print_success(msg: str) -> None:
+    console.print(f"[bold green]✓[/bold green] {escape(str(msg))}")
+
+
+def print_warning(msg: str) -> None:
+    console.print(f"[bold yellow]![/bold yellow] {escape(str(msg))}")
+
+
+def print_info(msg: str) -> None:
+    console.print(f"[bold cyan]·[/bold cyan] {escape(str(msg))}")
+
+
+def print_usage(usage: dict, prefix: str = "") -> None:
+    cached = usage.get("cacheReadInputTokens", 0)
+    total_in = usage.get("inputTokens", 0) + cached + usage.get("cacheWriteInputTokens", 0)
+    cache_note = f" ({cached:,} cached)" if cached else ""
+    console.print(
+        f"[dim]{prefix}{total_in:,} tokens in{cache_note} · {usage.get('outputTokens', 0):,} out[/dim]"
+    )
+
+
+def print_panel(text: str, title: str) -> None:
+    console.print(Panel(escape(text), title=f"[bold cyan]{title}[/bold cyan]", border_style="cyan", padding=(0, 1)))
+
+
+def print_skills_table(skills: list, active: Optional[str] = None) -> None:
+    table = Table(show_header=True, header_style="bold cyan", border_style="dim")
+    table.add_column("Command", style="bold white")
+    table.add_column("", width=3)
+    table.add_column("Description", style="dim")
+    for skill in skills:
+        mark = " [green](active)[/green]" if skill.name == active else ""
+        table.add_row(f"/skill {skill.name}", skill.icon, skill.description + mark)
+    table.add_row("/skill custom <prompt>", "⚡", "Use a one-off custom skill")
+    console.print(table)
+
+
+def print_history_table(sessions: list[dict]) -> None:
+    if not sessions:
+        print_info("No saved session for this project.")
+        return
+    table = Table(show_header=True, header_style="bold cyan", border_style="dim")
+    table.add_column("ID", style="dim", width=10)
+    table.add_column("Date", width=16)
+    table.add_column("Skill", width=10)
+    table.add_column("Msgs", width=5, justify="right")
+    table.add_column("Summary", style="dim")
+    for s in sessions:
+        summary = s["summary"]
+        table.add_row(
+            s["id"], s["date"], s["skill"], str(s["messages"]),
+            escape(summary[:80] + ("..." if len(summary) > 80 else "")),
+        )
+    console.print(table)
+
+
+def print_config_table(cfg: dict) -> None:
+    table = Table(show_header=False, border_style="dim", padding=(0, 1))
+    table.add_column("Key", style="bold cyan")
+    table.add_column("Value", style="white")
+    labels = {
+        "model_id": "Model",
+        "region": "AWS region",
+        "profile": "AWS profile",
+        "max_tokens": "Max output tokens",
+        "max_turns": "Max model calls per message",
+        "shell_timeout": "Shell timeout (s)",
+        "tools_enabled": "Tools",
+        "memory_enabled": "Memory",
+        "streaming": "Streaming",
+        "current_skill": "Active skill",
+    }
+    for key, label in labels.items():
+        val = cfg.get(key)
+        if val is None:
+            shown = "[dim]default[/dim]" if key in ("profile", "region") else "[dim]none[/dim]"
+        elif isinstance(val, bool):
+            shown = "[green]on[/green]" if val else "[red]off[/red]"
+        else:
+            shown = escape(str(val))
+        table.add_row(label, shown)
+    console.print(Panel(table, title="[bold cyan]Configuration[/bold cyan]", border_style="cyan"))
+
+
+# ── Streaming display ────────────────────────────────────────────────────────
+
+class _Tail:
+    """Renders only the last lines of a Markdown document, so a live region
+    never grows taller than the terminal."""
+
+    def __init__(self, text: str):
+        self.text = text
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        lines = console.render_lines(Markdown(self.text), options, pad=False)
+        keep = max(3, console.size.height - 4)
+        for line in lines[-keep:]:
+            yield from line
+            yield Segment.line()
+
+
+class StreamRenderer:
+    """Shows a response while it streams, then prints it once as Markdown.
+
+    On a terminal: a transient live region (spinner, then the tail of the
+    text) replaced at the end by the final rendering. Otherwise: plain text.
+    """
+
+    def __init__(self) -> None:
+        self.text = ""
+        self._live: Optional[Live] = None
+
+    def start(self) -> None:
+        self.text = ""
+        if console.is_terminal:
+            self._live = Live(
+                Spinner("dots", text=" [dim]Thinking...[/dim]"),
+                console=console, transient=True, refresh_per_second=8,
+            )
+            self._live.start()
+
+    def feed(self, chunk: str) -> None:
+        self.text += chunk
+        if self._live is not None:
+            self._live.update(_Tail(self.text))
+
+    def stop(self) -> None:
+        if self._live is not None:
+            self._live.stop()
+            self._live = None
+        if self.text.strip():
+            if console.is_terminal:
+                console.print(Markdown(self.text))
+            else:
+                console.print(self.text, markup=False, highlight=False)
+        self.text = ""
+
+
+_TOOL_ICONS = {
+    "read_file": "📖", "edit_file": "✏️ ", "write_file": "📝",
+    "list_dir": "📁", "search_files": "🔍", "run_shell": "⚡",
+}
+
+
+class TerminalEvents(AgentEvents):
+    """Agent events rendered in the terminal."""
+
+    def __init__(self) -> None:
+        self.renderer = StreamRenderer()
+
+    def on_stream_start(self) -> None:
+        self.renderer.start()
+
+    def on_text(self, chunk: str) -> None:
+        self.renderer.feed(chunk)
+
+    def on_stream_end(self) -> None:
+        self.renderer.stop()
+
+    def on_tool_call(self, name: str, tool_input: dict) -> None:
+        summary = tool_input.get("path") or tool_input.get("command") or tool_input.get("pattern") or ""
+        summary = str(summary).replace("\n", " ")
+        if len(summary) > 100:
+            summary = summary[:100] + "..."
+        console.print(f"[dim]{_TOOL_ICONS.get(name, '🔧')} {escape(name)}[/dim] [cyan]{escape(summary)}[/cyan]")
+
+    def on_tool_result(self, name: str, result: str, is_error: bool) -> None:
+        lines = result.splitlines() or [""]
+        first = lines[0][:120]
+        more = f" (+{len(lines) - 1} lines)" if len(lines) > 1 else ""
+        style = "red" if is_error else "dim"
+        console.print(f"  [{style}]↳ {escape(first)}{more}[/{style}]")
+
+
+# ── Permission prompt ────────────────────────────────────────────────────────
+
+def ask_permission(req: ApprovalRequest) -> str:
+    """Show what a tool wants to do and ask. Returns "yes", "no" or "always"."""
+    console.print()
+    console.print(Panel(
+        Syntax(req.preview or " ", req.lexer, theme="ansi_dark", word_wrap=True),
+        title=f"[bold yellow]{escape(req.title)}[/bold yellow]",
+        border_style="yellow",
+    ))
+    if req.reason:
+        console.print(f"[dim]{escape(req.reason)}[/dim]")
+    choices = ["y", "n"]
+    label = "[bold yellow]Allow?[/bold yellow] y = yes, n = no"
+    if req.always_key:
+        choices.append("a")
+        label += f", a = always allow {escape(req.always_label)} this session"
+    try:
+        answer = Prompt.ask(label, choices=choices, default="y" if req.default else "n", console=console)
+    except EOFError:
+        return "no"
+    return {"y": "yes", "a": "always"}.get(answer, "no")
+
+
+# ── Input ────────────────────────────────────────────────────────────────────
+
+def get_prompt_session() -> PromptSession:
+    ensure_dirs()
+    return PromptSession(
+        history=FileHistory(str(config_dir() / "input_history")),
+        auto_suggest=AutoSuggestFromHistory(),
+        style=PT_STYLE,
+        mouse_support=False,
+    )
+
+
+def get_prompt_text(skill_name: Optional[str] = None) -> HTML:
+    if skill_name:
+        return HTML(f"<prompt>ergo</prompt> [{skill_name}] <ansiyellow>›</ansiyellow> ")
+    return HTML("<prompt>ergo</prompt> <ansiyellow>›</ansiyellow> ")
+
+
+def read_multiline_input(session: PromptSession) -> str:
+    print_info("Multi-line mode. Finish with @@ on its own line (Ctrl+C cancels).")
+    lines = []
+    while True:
+        try:
+            line = session.prompt("  ... ")
+        except (KeyboardInterrupt, EOFError):
+            print_warning("Multi-line input cancelled.")
+            return ""
+        if line.strip() == "@@":
+            break
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def load_file_content(path_str: str) -> Optional[tuple[str, str, str]]:
+    """Read a file for /file. Returns (content, extension, resolved path)."""
+    path = Path(path_str.strip()).expanduser().resolve()
+    if not path.exists():
+        print_error(f"File not found: {path}")
+        return None
+    if not path.is_file():
+        print_error(f"Not a file: {path}")
+        return None
+    if path.stat().st_size > 500_000:
+        print_error("File too large (max 500 KB).")
+        return None
+    try:
+        return path.read_text(encoding="utf-8"), path.suffix.lstrip(".") or "text", str(path)
+    except (OSError, UnicodeDecodeError) as e:
+        print_error(f"Cannot read file: {e}")
+        return None
+
+
+def format_file_message(path_str: str, content: str, ext: str) -> str:
+    return (
+        f"Here is the content of the file `{path_str}`:\n\n"
+        f"<file name=\"{path_str}\">\n```{ext}\n{content}\n```\n</file>"
+    )

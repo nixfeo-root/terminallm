@@ -1,0 +1,432 @@
+"""Filesystem and shell tools, confined to the working directory.
+
+File tools refuse any path that resolves outside the working directory.
+Writes, edits and shell commands go through `Permissions` first.
+Note: run_shell runs a real shell and is NOT sandboxed; the confirmation
+prompt is the safeguard.
+"""
+
+from __future__ import annotations
+
+import difflib
+import fnmatch
+import os
+import re
+import shlex
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Iterator, Optional
+
+MAX_RESULT_CHARS = 30_000
+MAX_FILE_BYTES = 2_000_000
+MAX_SEARCH_MATCHES = 200
+MAX_LIST_ENTRIES = 1_000
+MAX_SHELL_TIMEOUT = 600
+IGNORED_DIRS = {
+    ".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__",
+    "dist", "build", ".tox", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+}
+
+
+class ToolError(Exception):
+    """A failure to report back to the model."""
+
+
+# ── Permissions ──────────────────────────────────────────────────────────────
+
+@dataclass
+class ApprovalRequest:
+    kind: str                         # "write" | "edit" | "shell"
+    title: str
+    preview: str
+    lexer: str = "text"
+    reason: str = ""
+    always_key: Optional[str] = None  # None = "always" is not offered
+    always_label: str = ""
+    default: bool = False
+
+
+class Permissions:
+    """mode: "ask" (prompt the user), "auto" (allow all), "deny" (refuse all)."""
+
+    def __init__(self, prompt: Optional[Callable[[ApprovalRequest], str]] = None, mode: str = "ask"):
+        self.prompt = prompt
+        self.mode = mode
+        self.always: set[str] = set()
+
+    def approve(self, req: ApprovalRequest) -> bool:
+        if self.mode == "auto":
+            return True
+        if req.always_key and req.always_key in self.always:
+            return True
+        if self.mode == "deny" or self.prompt is None:
+            return False
+        answer = self.prompt(req)
+        if answer == "always" and req.always_key:
+            self.always.add(req.always_key)
+            return True
+        return answer in ("yes", "always")
+
+    def denial_message(self) -> str:
+        if self.mode == "deny" or self.prompt is None:
+            return "Denied: running non-interactively without --yes."
+        return "Denied by the user."
+
+
+_SHELL_META = re.compile(r"[;&|<>`$(){}\\\n]")
+
+
+def shell_always_key(command: str) -> Optional[str]:
+    """Key for "always allow" on a shell command: its first two words.
+    Not offered for commands with shell operators, where a prefix means nothing."""
+    if _SHELL_META.search(command):
+        return None
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        return None
+    return "shell:" + " ".join(parts[:2]) if parts else None
+
+
+# ── Tool specs (Bedrock toolSpec format) ─────────────────────────────────────
+
+def _spec(name: str, description: str, properties: dict, required: list[str]) -> dict:
+    return {
+        "toolSpec": {
+            "name": name,
+            "description": description,
+            "inputSchema": {
+                "json": {"type": "object", "properties": properties, "required": required}
+            },
+        }
+    }
+
+
+_PATH = {"type": "string", "description": "Path relative to the working directory."}
+
+TOOL_SPECS = [
+    _spec(
+        "read_file",
+        "Read a text file from the working directory. Large files are truncated: "
+        "use start_line/end_line to read a specific range.",
+        {
+            "path": _PATH,
+            "start_line": {"type": "integer", "description": "First line to read (1-based, optional)."},
+            "end_line": {"type": "integer", "description": "Last line to read, inclusive (optional)."},
+        },
+        ["path"],
+    ),
+    _spec(
+        "edit_file",
+        "Edit an existing file by replacing an exact string. old_string must match the file "
+        "exactly (including whitespace) and be unique unless replace_all is true. "
+        "Read the file first. Prefer this over write_file for changes to existing files.",
+        {
+            "path": _PATH,
+            "old_string": {"type": "string", "description": "Exact text to replace."},
+            "new_string": {"type": "string", "description": "Replacement text."},
+            "replace_all": {"type": "boolean", "description": "Replace every occurrence (default false)."},
+        },
+        ["path", "old_string", "new_string"],
+    ),
+    _spec(
+        "write_file",
+        "Create a file, or overwrite it entirely, with the given content. "
+        "Parent directories are created as needed.",
+        {
+            "path": _PATH,
+            "content": {"type": "string", "description": "Full content of the file."},
+        },
+        ["path", "content"],
+    ),
+    _spec(
+        "list_dir",
+        "List files and directories. Use '.' for the working directory root. "
+        "Recursive listings skip ignored and vendored directories.",
+        {
+            "path": {"type": "string", "description": "Directory relative to the working directory (default '.')."},
+            "recursive": {"type": "boolean", "description": "List all files recursively (default false)."},
+        },
+        [],
+    ),
+    _spec(
+        "search_files",
+        "Search file contents with a regular expression (case-insensitive). "
+        "Returns matches as path:line: text.",
+        {
+            "pattern": {"type": "string", "description": "Regular expression to search for."},
+            "path": {"type": "string", "description": "Directory to search in (default '.')."},
+            "file_pattern": {"type": "string", "description": "File name glob, e.g. '*.py' (default '*')."},
+        },
+        ["pattern"],
+    ),
+    _spec(
+        "run_shell",
+        "Run a shell command in the working directory (git, tests, builds, ...). "
+        "The user is asked to approve it. Output is captured; interactive commands will not work.",
+        {
+            "command": {"type": "string", "description": "The shell command to run."},
+            "reason": {"type": "string", "description": "One short sentence: why this command is needed."},
+            "timeout": {"type": "integer", "description": "Timeout in seconds (default 120, max 600)."},
+        },
+        ["command"],
+    ),
+]
+
+
+# ── Toolbox ──────────────────────────────────────────────────────────────────
+
+class ToolBox:
+    def __init__(self, workdir: Path, permissions: Optional[Permissions] = None, shell_timeout: int = 120):
+        self.workdir = Path(workdir).resolve()
+        self.permissions = permissions or Permissions(mode="deny")
+        self.shell_timeout = shell_timeout
+        self._handlers = {
+            "read_file": self.read_file,
+            "edit_file": self.edit_file,
+            "write_file": self.write_file,
+            "list_dir": self.list_dir,
+            "search_files": self.search_files,
+            "run_shell": self.run_shell,
+        }
+
+    def dispatch(self, name: str, tool_input: dict) -> tuple[str, bool]:
+        """Run a tool. Returns (result text, is_error)."""
+        handler = self._handlers.get(name)
+        if handler is None:
+            return f"Error: unknown tool '{name}'.", True
+        if not isinstance(tool_input, dict):
+            return f"Error: invalid input for {name}.", True
+        try:
+            return _truncate(handler(**tool_input)), False
+        except ToolError as e:
+            return f"Error: {e}", True
+        except TypeError as e:
+            return f"Error: invalid parameters for {name}: {e}", True
+        except Exception as e:  # noqa: BLE001 - report anything to the model
+            return f"Error: unexpected failure in {name}: {e}", True
+
+    # ── Paths ────────────────────────────────────────────────────────────────
+
+    def safe_path(self, raw: str) -> Path:
+        """Resolve `raw` inside the working directory; refuse anything outside."""
+        p = (self.workdir / raw).resolve()
+        try:
+            p.relative_to(self.workdir)
+        except ValueError:
+            raise ToolError(f"path refused (outside the working directory): {raw}") from None
+        return p
+
+    def _inside(self, p: Path) -> bool:
+        try:
+            p.resolve().relative_to(self.workdir)
+            return True
+        except (ValueError, OSError):
+            return False
+
+    def _iter_files(self, base: Path) -> Iterator[Path]:
+        """Files under `base`, skipping ignored directories. In a git repo,
+        .gitignore is honoured through `git ls-files`."""
+        listed = self._git_files(base)
+        if listed is not None:
+            for p in listed:
+                if not IGNORED_DIRS.intersection(p.relative_to(self.workdir).parts[:-1]) and p.is_file():
+                    yield p
+            return
+        for root, dirs, files in os.walk(base):
+            dirs[:] = sorted(d for d in dirs if d not in IGNORED_DIRS)
+            for name in sorted(files):
+                yield Path(root) / name
+
+    def _git_files(self, base: Path) -> Optional[list[Path]]:
+        try:
+            r = subprocess.run(
+                ["git", "ls-files", "-co", "--exclude-standard", "-z", "--", str(base)],
+                cwd=self.workdir, capture_output=True, timeout=15,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if r.returncode != 0:
+            return None
+        names = [n for n in r.stdout.decode("utf-8", "replace").split("\0") if n]
+        return sorted(self.workdir / n for n in names)
+
+    def _read_text(self, p: Path, raw: str) -> str:
+        if not p.exists():
+            raise ToolError(f"file not found: {raw}")
+        if not p.is_file():
+            raise ToolError(f"not a file: {raw}")
+        if p.stat().st_size > MAX_FILE_BYTES:
+            raise ToolError(f"file too large (max {MAX_FILE_BYTES // 1000} KB): {raw}")
+        data = p.read_bytes()
+        if b"\0" in data[:4096]:
+            raise ToolError(f"binary file, not readable as text: {raw}")
+        return data.decode("utf-8", errors="replace")
+
+    # ── Tools ────────────────────────────────────────────────────────────────
+
+    def read_file(self, path: str, start_line: Optional[int] = None, end_line: Optional[int] = None) -> str:
+        lines = self._read_text(self.safe_path(path), path).splitlines()
+        total = len(lines)
+        if start_line is not None or end_line is not None:
+            s = max(0, int(start_line or 1) - 1)
+            e = min(total, int(end_line or total))
+            return f"# {path} (lines {s + 1}-{e} of {total})\n" + "\n".join(lines[s:e])
+        return f"# {path} ({total} line{'' if total == 1 else 's'})\n" + "\n".join(lines)
+
+    def edit_file(self, path: str, old_string: str, new_string: str, replace_all: bool = False) -> str:
+        p = self.safe_path(path)
+        before = self._read_text(p, path)
+        if old_string == new_string:
+            raise ToolError("old_string and new_string are identical.")
+        count = before.count(old_string) if old_string else 0
+        if count == 0:
+            raise ToolError(f"old_string not found in {path}. Read the file and match it exactly.")
+        if count > 1 and not replace_all:
+            raise ToolError(
+                f"old_string appears {count} times in {path}. Add surrounding context "
+                "to make it unique, or set replace_all."
+            )
+        after = before.replace(old_string, new_string) if replace_all else before.replace(old_string, new_string, 1)
+        req = ApprovalRequest(
+            kind="edit", title=f"Edit {path}", preview=_diff(before, after, path), lexer="diff",
+            always_key="write", always_label="file changes", default=True,
+        )
+        if not self.permissions.approve(req):
+            raise ToolError(f"{self.permissions.denial_message()} {path} was not modified.")
+        p.write_text(after, encoding="utf-8")
+        return f"Edited {path} ({count} replacement{'s' if count > 1 else ''})."
+
+    def write_file(self, path: str, content: str) -> str:
+        p = self.safe_path(path)
+        exists = p.exists()
+        if exists and not p.is_file():
+            raise ToolError(f"not a file: {path}")
+        if exists:
+            before = self._read_text(p, path)
+            if before == content:
+                return f"{path} already has this content; nothing written."
+            preview, lexer = _diff(before, content, path), "diff"
+        else:
+            preview, lexer = content[:3000], (p.suffix.lstrip(".") or "text")
+            if len(content) > 3000:
+                preview += f"\n... ({len(content):,} characters in total)"
+        req = ApprovalRequest(
+            kind="write", title=f"{'Overwrite' if exists else 'Create'} {path}", preview=preview,
+            lexer=lexer, always_key="write", always_label="file changes", default=True,
+        )
+        if not self.permissions.approve(req):
+            raise ToolError(f"{self.permissions.denial_message()} {path} was not written.")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+        return f"{'Overwrote' if exists else 'Created'} {path} ({len(content):,} characters)."
+
+    def list_dir(self, path: str = ".", recursive: bool = False) -> str:
+        p = self.safe_path(path)
+        if not p.is_dir():
+            raise ToolError(f"not a directory: {path}")
+        entries: list[str] = []
+        truncated = False
+        if recursive:
+            for f in self._iter_files(p):
+                if len(entries) >= MAX_LIST_ENTRIES:
+                    truncated = True
+                    break
+                entries.append(str(f.relative_to(p)))
+        else:
+            for item in sorted(p.iterdir()):
+                if item.is_dir():
+                    entries.append(f"{item.name}/")
+                else:
+                    try:
+                        entries.append(f"{item.name}  ({item.stat().st_size:,} bytes)")
+                    except OSError:
+                        entries.append(item.name)
+        if not entries:
+            return f"Empty directory: {path}"
+        note = f"\n... (truncated at {MAX_LIST_ENTRIES} entries)" if truncated else ""
+        return f"# {path} ({len(entries)} entries)\n" + "\n".join(entries) + note
+
+    def search_files(self, pattern: str, path: str = ".", file_pattern: str = "*") -> str:
+        base = self.safe_path(path)
+        if not base.is_dir():
+            raise ToolError(f"directory not found: {path}")
+        try:
+            regex = re.compile(pattern, re.IGNORECASE)
+        except re.error as e:
+            raise ToolError(f"invalid pattern: {e}") from None
+
+        results: list[str] = []
+        checked = 0
+        truncated = False
+        for f in self._iter_files(base):
+            if not fnmatch.fnmatch(f.name, file_pattern) or not self._inside(f):
+                continue
+            try:
+                if f.stat().st_size > MAX_FILE_BYTES:
+                    continue
+                data = f.read_bytes()
+            except OSError:
+                continue
+            if b"\0" in data[:4096]:
+                continue
+            checked += 1
+            rel = f.relative_to(self.workdir)
+            for i, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
+                if regex.search(line):
+                    results.append(f"{rel}:{i}: {line.strip()[:300]}")
+                    if len(results) >= MAX_SEARCH_MATCHES:
+                        truncated = True
+                        break
+            if truncated:
+                break
+
+        if not results:
+            return f"No match for '{pattern}' in {path} ({checked} files searched)."
+        note = f"\n... (truncated at {MAX_SEARCH_MATCHES} matches; narrow the search)" if truncated else ""
+        return f"# {len(results)} matches for '{pattern}'\n" + "\n".join(results) + note
+
+    def run_shell(self, command: str, reason: str = "", timeout: Optional[int] = None) -> str:
+        key = shell_always_key(command)
+        req = ApprovalRequest(
+            kind="shell", title="Run a shell command", preview=command, lexer="bash", reason=reason,
+            always_key=key, always_label=f"`{key.split(':', 1)[1]}` commands" if key else "",
+            default=False,
+        )
+        if not self.permissions.approve(req):
+            raise ToolError(f"{self.permissions.denial_message()} The command was not run.")
+        limit = max(1, min(int(timeout or self.shell_timeout), MAX_SHELL_TIMEOUT))
+        try:
+            r = subprocess.run(
+                command, shell=True, cwd=str(self.workdir), capture_output=True,
+                text=True, errors="replace", timeout=limit, stdin=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired:
+            raise ToolError(f"command timed out after {limit}s.") from None
+        output = r.stdout or ""
+        if r.stderr:
+            output += f"\n[stderr]\n{r.stderr}"
+        if r.returncode != 0:
+            output += f"\n[exit code: {r.returncode}]"
+        return output.strip() or "(no output)"
+
+
+# ── Helpers ──────────────────────────────────────────────────────────────────
+
+def _truncate(text: str) -> str:
+    if len(text) <= MAX_RESULT_CHARS:
+        return text
+    return (
+        text[:MAX_RESULT_CHARS]
+        + f"\n... [output truncated: first {MAX_RESULT_CHARS:,} of {len(text):,} characters shown]"
+    )
+
+
+def _diff(before: str, after: str, path: str, max_lines: int = 200) -> str:
+    lines = list(difflib.unified_diff(
+        before.splitlines(), after.splitlines(), f"a/{path}", f"b/{path}", lineterm="", n=3,
+    ))
+    if len(lines) > max_lines:
+        lines = lines[:max_lines] + [f"... ({len(lines) - max_lines} more diff lines)"]
+    return "\n".join(lines)

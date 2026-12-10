@@ -1,0 +1,259 @@
+"""Amazon Bedrock client built on the Converse API (streaming and tool use).
+
+Nothing here is specific to one model: any Bedrock model that supports
+Converse works, and tool use works with any model that supports it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from typing import Callable, Optional
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    NoCredentialsError,
+    ProfileNotFound,
+)
+
+from .config import DEFAULT_MODEL, DEFAULT_REGION
+
+CREDENTIALS_HELP = (
+    "No AWS credentials found. ErgoTerminal uses the standard AWS credential chain:\n"
+    "  - AWS IAM Identity Center:  aws configure sso   then   aws sso login\n"
+    "  - a named profile:          ergo --profile <name>   (or AWS_PROFILE)\n"
+    "  - environment variables:    AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN\n"
+    "  - a Bedrock API key:        AWS_BEARER_TOKEN_BEDROCK"
+)
+
+
+@dataclass
+class ModelResponse:
+    content: list[dict]
+    stop_reason: str = ""
+    usage: dict = field(default_factory=dict)
+
+    @property
+    def text(self) -> str:
+        return "".join(b["text"] for b in self.content if "text" in b)
+
+
+def clean_content(content: list[dict]) -> list[dict]:
+    """Drop empty text blocks: Bedrock rejects them when sent back."""
+    return [b for b in content if not ("text" in b and not str(b["text"]).strip())]
+
+
+class BedrockClient:
+    def __init__(self, cfg: dict, client=None):
+        self.model_id = cfg.get("model_id") or DEFAULT_MODEL
+        self.region = cfg.get("region") or None
+        self.profile = cfg.get("profile") or None
+        self.max_tokens = int(cfg.get("max_tokens") or 4096)
+        self._client = client
+        self._session: Optional[boto3.Session] = None
+
+    # ── Session / credentials ────────────────────────────────────────────────
+
+    def _get_session(self) -> boto3.Session:
+        if self._session is None:
+            self._session = boto3.Session(profile_name=self.profile, region_name=self.region)
+        return self._session
+
+    def _get_client(self):
+        if self._client is None:
+            session = self._get_session()
+            self._client = session.client(
+                "bedrock-runtime",
+                region_name=self.region or session.region_name or DEFAULT_REGION,
+                config=Config(
+                    retries={"max_attempts": 4, "mode": "adaptive"},
+                    read_timeout=300,
+                ),
+            )
+        return self._client
+
+    def check_credentials(self) -> tuple[bool, str]:
+        """Free local check (no model call). Returns (ok, message)."""
+        if os.environ.get("AWS_BEARER_TOKEN_BEDROCK"):
+            return True, "Bedrock API key"
+        try:
+            creds = self._get_session().get_credentials()
+        except ProfileNotFound as e:
+            return False, f"{e}. Use /setup or --profile to pick an existing profile."
+        except BotoCoreError as e:
+            return False, str(e)
+        if creds is None:
+            return False, CREDENTIALS_HELP
+        return True, getattr(creds, "method", "") or "credentials found"
+
+    # ── Requests ─────────────────────────────────────────────────────────────
+
+    def build_request(
+        self,
+        messages: list[dict],
+        system: str = "",
+        tool_specs: Optional[list[dict]] = None,
+        max_tokens: Optional[int] = None,
+    ) -> dict:
+        req: dict = {
+            "modelId": self.model_id,
+            "messages": messages,
+            "inferenceConfig": {"maxTokens": max_tokens or self.max_tokens},
+        }
+        if system:
+            req["system"] = [{"text": system}]
+        if tool_specs:
+            req["toolConfig"] = {"tools": tool_specs}
+        return req
+
+    def converse(
+        self,
+        messages: list[dict],
+        system: str = "",
+        tool_specs: Optional[list[dict]] = None,
+        max_tokens: Optional[int] = None,
+    ) -> ModelResponse:
+        resp = self._get_client().converse(
+            **self.build_request(messages, system, tool_specs, max_tokens)
+        )
+        content = resp.get("output", {}).get("message", {}).get("content", [])
+        return ModelResponse(
+            content=clean_content(content),
+            stop_reason=resp.get("stopReason", ""),
+            usage=resp.get("usage", {}) or {},
+        )
+
+    def converse_stream(
+        self,
+        messages: list[dict],
+        system: str = "",
+        tool_specs: Optional[list[dict]] = None,
+        on_text: Optional[Callable[[str], None]] = None,
+    ) -> ModelResponse:
+        """Stream a response, calling on_text for each text chunk, and return
+        the fully assembled message (text, tool use and reasoning blocks)."""
+        resp = self._get_client().converse_stream(
+            **self.build_request(messages, system, tool_specs)
+        )
+        blocks: dict[int, dict] = {}
+        stop_reason = ""
+        usage: dict = {}
+
+        for event in resp.get("stream") or []:
+            if "contentBlockStart" in event:
+                ev = event["contentBlockStart"]
+                tool = ev.get("start", {}).get("toolUse")
+                if tool:
+                    blocks[ev.get("contentBlockIndex", 0)] = {
+                        "kind": "tool",
+                        "id": tool.get("toolUseId", ""),
+                        "name": tool.get("name", ""),
+                        "json": "",
+                    }
+            elif "contentBlockDelta" in event:
+                ev = event["contentBlockDelta"]
+                idx = ev.get("contentBlockIndex", 0)
+                delta = ev.get("delta", {})
+                if "text" in delta:
+                    b = blocks.setdefault(idx, {"kind": "text", "text": ""})
+                    b["text"] = b.get("text", "") + delta["text"]
+                    if on_text and delta["text"]:
+                        on_text(delta["text"])
+                elif "toolUse" in delta:
+                    b = blocks.setdefault(idx, {"kind": "tool", "id": "", "name": "", "json": ""})
+                    b["json"] += delta["toolUse"].get("input", "") or ""
+                elif "reasoningContent" in delta:
+                    r = delta["reasoningContent"]
+                    b = blocks.setdefault(
+                        idx, {"kind": "reasoning", "text": "", "signature": "", "redacted": b""}
+                    )
+                    b["text"] += r.get("text", "") or ""
+                    b["signature"] += r.get("signature", "") or ""
+                    b["redacted"] += r.get("redactedContent", b"") or b""
+            elif "messageStop" in event:
+                stop_reason = event["messageStop"].get("stopReason", "")
+            elif "metadata" in event:
+                usage = event["metadata"].get("usage", {}) or {}
+
+        content = [self._finish_block(blocks[i]) for i in sorted(blocks)]
+        return ModelResponse(
+            content=clean_content([b for b in content if b is not None]),
+            stop_reason=stop_reason,
+            usage=usage,
+        )
+
+    @staticmethod
+    def _finish_block(b: dict) -> Optional[dict]:
+        if b["kind"] == "text":
+            return {"text": b["text"]}
+        if b["kind"] == "tool":
+            try:
+                parsed = json.loads(b["json"]) if b["json"].strip() else {}
+            except json.JSONDecodeError:
+                parsed = {}  # truncated input (e.g. max_tokens): the tool reports the error
+            if not isinstance(parsed, dict):
+                parsed = {}
+            return {"toolUse": {"toolUseId": b["id"], "name": b["name"], "input": parsed}}
+        if b["kind"] == "reasoning":
+            if b["redacted"]:
+                return {"reasoningContent": {"redactedContent": b["redacted"]}}
+            if not b["text"] and not b["signature"]:
+                return None
+            reasoning: dict = {"text": b["text"]}
+            if b["signature"]:
+                reasoning["signature"] = b["signature"]
+            return {"reasoningContent": {"reasoningText": reasoning}}
+        return None
+
+    def complete_text(self, prompt: str, max_tokens: int = 400) -> str:
+        """One-shot text completion without tools (used for session summaries)."""
+        resp = self.converse(
+            [{"role": "user", "content": [{"text": prompt}]}], max_tokens=max_tokens
+        )
+        return resp.text.strip()
+
+
+# ── Error messages ───────────────────────────────────────────────────────────
+
+def describe_error(exc: BaseException, model_id: str = "", region: str = "") -> str:
+    """Turn a boto exception into a short, actionable message."""
+    if isinstance(exc, NoCredentialsError):
+        return CREDENTIALS_HELP
+    if isinstance(exc, ProfileNotFound):
+        return f"{exc}. Use /setup or --profile to pick an existing profile."
+    if isinstance(exc, ClientError):
+        err = exc.response.get("Error", {})
+        code, msg = err.get("Code", "Unknown"), err.get("Message", "")
+        if code in ("ThrottlingException", "TooManyRequestsException", "ServiceQuotaExceededException"):
+            return f"Throttled by Bedrock ({code}). Wait a few seconds and retry. {msg}"
+        if code == "AccessDeniedException":
+            return (
+                f"Access denied: {msg}\nCheck that your identity can call "
+                f"bedrock:InvokeModel / InvokeModelWithResponseStream on '{model_id}' "
+                "and that model access is enabled in this account and region."
+            )
+        if code == "ResourceNotFoundException":
+            return (
+                f"Model '{model_id}' was not found in region '{region}'. "
+                "Use /model <id> or /setup to change it."
+            )
+        if code == "ValidationException" and "model identifier" in msg.lower():
+            return f"'{model_id}' is not a valid model ID in region '{region}'. Use /model <id> or --model."
+        if code == "ValidationException":
+            return (
+                f"Bedrock rejected the request: {msg}\n"
+                "If it persists, /clear resets the conversation; if the model does not "
+                "support tools, try /tools off."
+            )
+        if code in ("ExpiredTokenException", "ExpiredToken", "UnrecognizedClientException"):
+            return f"AWS credentials are expired or invalid ({code}). Refresh them (e.g. aws sso login)."
+        if code == "ModelTimeoutException":
+            return f"The model timed out. {msg}"
+        return f"AWS error ({code}): {msg}"
+    if isinstance(exc, BotoCoreError):
+        return f"AWS client error: {exc}"
+    return f"Unexpected error: {exc}"
