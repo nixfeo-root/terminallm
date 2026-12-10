@@ -180,13 +180,15 @@ def test_web_fetch_tool(site, tmp_path):
 
     box = ToolBox(tmp_path, Permissions(prompt=prompt))
 
-    # Default: a local address is refused even after the user approved.
-    text, is_error = box.dispatch("web_fetch", {"url": f"{site}/page"})
-    assert is_error and "non-public" in text
-    assert asked[0].kind == "fetch" and asked[0].always_key == "fetch:127.0.0.1"
+    # Default: an address that is local by its spelling is refused without asking.
+    for url in (f"{site}/page", "http://localhost:8080/", "http://[::1]/", "http://10.0.0.5/"):
+        text, is_error = box.dispatch("web_fetch", {"url": url})
+        assert is_error and "non-public" in text
+    assert asked == []
 
     box.allow_private_fetch = True
     text, is_error = box.dispatch("web_fetch", {"url": f"{site}/redirect"})
+    assert asked[0].kind == "fetch" and asked[0].always_key == "fetch:127.0.0.1"
     assert not is_error and "Welcome" in text and "Untrusted web content" in text and "<p>" not in text
     assert f"{site}/page" in text.splitlines()[0]
     assert len(asked) == 1                                   # "always" for that host was remembered
@@ -196,7 +198,7 @@ def test_web_fetch_tool(site, tmp_path):
     assert box.dispatch("web_fetch", {"url": "file:///etc/passwd"})[1] is True
 
     denied = ToolBox(tmp_path, Permissions(mode="deny"))
-    text, is_error = denied.dispatch("web_fetch", {"url": f"{site}/page"})
+    text, is_error = denied.dispatch("web_fetch", {"url": "https://example.com/"})
     assert is_error and "Denied" in text
 
 
@@ -253,3 +255,27 @@ def test_subagent_prompt_and_external_tools(tmp_path):
     assert box.dispatch("mcp__x__y", {"a": 1}) == ("got 1", False)
     box.external_handlers["mcp__x__y"] = lambda inp: 1 / 0
     assert box.dispatch("mcp__x__y", {"a": 1})[1] is True
+
+
+
+def test_web_fetch_private_name_is_refused_after_approval(tmp_path, monkeypatch):
+    """A name only shows it is private once resolved, and resolving waits for approval."""
+    asked = []
+    lookups = []
+
+    def fake_getaddrinfo(host, *args, **kwargs):
+        lookups.append((host, len(asked)))
+        return [(2, 1, 6, "", ("10.1.2.3", 0))]
+
+    monkeypatch.setattr("terminallm.web.socket.getaddrinfo", fake_getaddrinfo)
+    box = ToolBox(tmp_path, Permissions(prompt=lambda req: asked.append(req) or "yes"))
+    text, is_error = box.dispatch("web_fetch", {"url": "http://intranet.example/"})
+    assert is_error and "non-public" in text
+    assert len(asked) == 1 and lookups == [("intranet.example", 1)]
+
+
+def test_non_interactive_denial_names_the_terminallm_option(tmp_path):
+    box = ToolBox(tmp_path, Permissions(mode="deny"))
+    text, is_error = box.dispatch("run_shell", {"command": "rm notes.txt"})
+    assert is_error and text.startswith("Error: Denied")
+    assert "start terminallm" in text and "adding --yes to a command changes nothing" in text

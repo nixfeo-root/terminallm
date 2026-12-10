@@ -41,6 +41,19 @@ def split_url(url: str) -> tuple[str, str]:
     return parts.geturl(), parts.hostname.lower()
 
 
+def check_literal_host(host: str) -> None:
+    """Refuse hosts that are non-public by their spelling alone (no DNS lookup),
+    so the user is not asked to approve a fetch that is certain to be refused."""
+    if host == "localhost" or host.endswith(".localhost"):
+        raise FetchError(f"host '{host}' is a non-public address; refused.")
+    try:
+        ip = ipaddress.ip_address(host.strip("[]").split("%")[0])
+    except ValueError:
+        return
+    if not ip.is_global:
+        raise FetchError(f"host '{host}' is a non-public address; refused.")
+
+
 def check_public_host(host: str) -> None:
     try:
         infos = socket.getaddrinfo(host, None)

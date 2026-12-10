@@ -121,7 +121,11 @@ class Permissions:
         if req.always_key and req.always_key in self.always:
             return True
         if self.mode == "deny" or self.prompt is None:
-            self._denial = "Denied: running non-interactively without --yes."
+            self._denial = (
+                "Denied: this is a non-interactive run and the user did not start terminallm "
+                "with its --yes option. Only the user can do that, when launching terminallm; "
+                "adding --yes to a command changes nothing. Do not retry."
+            )
             return False
         answer = self.prompt(req)
         if answer in ("always", "project") and req.always_key:
@@ -594,6 +598,8 @@ class ToolBox:
     def web_fetch(self, url: str) -> str:
         try:
             clean, host = web.split_url(url)
+            if not self.allow_private_fetch:
+                web.check_literal_host(host)   # refused anyway: do not ask first
         except web.FetchError as e:
             raise ToolError(str(e)) from None
         req = ApprovalRequest(

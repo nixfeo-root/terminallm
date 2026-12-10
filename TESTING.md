@@ -41,7 +41,8 @@ terminallm
 | `Fix the bug in calc.py` | A diff panel, then `Allow?` with y / n / a / p |
 | Answer `n` | File unchanged; the model says it was refused |
 | Ask again, answer `y` | File fixed |
-| `Run python3 -c "import calc; print(calc.add(2,3))"`, answer `a` | Runs; the same command prefix is not asked again this session |
+| `Run wc -l notes.txt`, answer `a` | Runs; `Run wc -l calc.py` is then not asked (same first two words) |
+| `Run python3 -c "import calc; print(calc.add(2,3))"` | Only y / n offered: commands with `;`, `(`, `|` and the like cannot be always-allowed |
 | Answer `p` on a later prompt, quit, restart, `/permissions` | The rule is listed as saved for this project |
 | `/permissions clear` | Rules gone; next change asks again |
 
@@ -75,7 +76,7 @@ terminallm
 |---|---|
 | `/compact` after a few exchanges | "Conversation compacted"; earlier facts are still known |
 | `Fetch https://example.com and give me its title` | Approval prompt naming the site, then "Example Domain" |
-| `Fetch http://localhost:8080` | Refused: non-public address |
+| `Fetch http://localhost:8080` | Refused as a non-public address, with no approval prompt |
 | `Use a sub-agent to find where add is defined` | A `run_subagent` line, indented tool calls, then a short report |
 
 ### MCP
