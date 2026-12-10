@@ -23,18 +23,19 @@ def test_mentions_attach_existing_files_only(tmp_path, tmp_path_factory):
     outside.write_text("top secret")
     box = ToolBox(tmp_path, Permissions(mode="deny"))
 
-    text, attached = box.expand_mentions(
+    text, attached, images = box.expand_mentions(
         f"Look at @src/app.py and @notes.txt. Mail me@example.com, use @property, not @{outside} or @../x"
     )
     assert attached == ["src/app.py", "notes.txt"]
+    assert images == []
     assert '<file path="src/app.py">' in text and "print('hi')" in text and "note" in text
     assert "top secret" not in text
     assert text.startswith("Look at @src/app.py")
 
-    same, none = box.expand_mentions("no mention here, and @missing.py stays text")
+    same, none, _ = box.expand_mentions("no mention here, and @missing.py stays text")
     assert none == [] and same == "no mention here, and @missing.py stays text"
 
-    twice, attached = box.expand_mentions("@notes.txt and again @notes.txt")
+    twice, attached, _ = box.expand_mentions("@notes.txt and again @notes.txt")
     assert attached == ["notes.txt"] and twice.count("<file path=") == 1
 
 

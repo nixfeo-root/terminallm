@@ -108,10 +108,12 @@ class Agent:
         system: str = "",
         events: Optional[AgentEvents] = None,
         use_tools: bool = True,
+        attachments: Optional[list[dict]] = None,
     ) -> TurnResult:
+        """`attachments` are extra content blocks (images) sent with the text."""
         events = events or AgentEvents()
         tools_on = bool(use_tools and self.tool_specs and self.dispatch)
-        restore = self._append_user(user_text)
+        restore = self._append_user(user_text, attachments or [])
         result = TurnResult()
         try:
             self._loop(system, events, tools_on, result)
@@ -123,18 +125,18 @@ class Agent:
             raise
         return result
 
-    def _append_user(self, text: str) -> Callable[[], None]:
-        block = {"text": text}
+    def _append_user(self, text: str, attachments: list[dict]) -> Callable[[], None]:
+        blocks = [*attachments, {"text": text}]
         if self.messages and self.messages[-1]["role"] == "user":
             last = self.messages[-1]
             previous = copy.copy(last["content"])
-            last["content"] = previous + [block]
+            last["content"] = previous + blocks
 
             def restore() -> None:
                 last["content"] = previous
         else:
             length = len(self.messages)
-            self.messages.append({"role": "user", "content": [block]})
+            self.messages.append({"role": "user", "content": blocks})
 
             def restore() -> None:
                 del self.messages[length:]
@@ -234,6 +236,8 @@ def render_conversation(messages: list[dict], per_block: int = 2_000, total: int
             elif "toolResult" in block:
                 text = " ".join(c.get("text", "") for c in block["toolResult"].get("content", []))
                 lines.append(f"TOOL RESULT: {clip(text)}")
+            elif "image" in block:
+                lines.append(f"{role}: [attached an image]")
     rendered = "\n".join(lines)
     if len(rendered) > total:
         rendered = "[earlier part omitted]\n" + rendered[-total:]

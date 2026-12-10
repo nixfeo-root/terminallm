@@ -63,6 +63,10 @@ HELP_TEXT = """
 [bold white]Tools[/bold white]
   /tools              Show tool status and working directory
   /tools on|off       Enable or disable file and shell tools
+  /plan, /plan off    Plan mode: the model explores and proposes, files stay untouched
+  /todos              Show the model's task list
+  /permissions        Show "always allow" rules; /permissions clear removes them
+  /mcp                Show connected MCP servers and their tools
 
 [bold white]Prompt[/bold white]
   /system <prompt>    Set a system prompt for this session
@@ -282,6 +286,7 @@ class StreamRenderer:
 _TOOL_ICONS = {
     "read_file": "📖", "edit_file": "✏️ ", "write_file": "📝",
     "list_dir": "📁", "search_files": "🔍", "run_shell": "⚡", "load_skill": "🎓",
+    "web_fetch": "🌐", "run_subagent": "🤖",
 }
 
 
@@ -301,14 +306,14 @@ class TerminalEvents(AgentEvents):
         self.renderer.stop()
 
     def on_tool_call(self, name: str, tool_input: dict) -> None:
-        summary = (tool_input.get("path") or tool_input.get("command") or tool_input.get("pattern")
-                   or tool_input.get("name") or "")
-        summary = str(summary).replace("\n", " ")
-        if len(summary) > 100:
-            summary = summary[:100] + "..."
+        if name == "update_todos":
+            return  # the list itself is shown instead
+        summary = _tool_summary(tool_input)
         console.print(f"[dim]{_TOOL_ICONS.get(name, '🔧')} {escape(name)}[/dim] [cyan]{escape(summary)}[/cyan]")
 
     def on_tool_result(self, name: str, result: str, is_error: bool) -> None:
+        if name == "update_todos" and not is_error:
+            return
         lines = result.splitlines() or [""]
         first = lines[0][:120]
         more = f" (+{len(lines) - 1} lines)" if len(lines) > 1 else ""
@@ -331,13 +336,71 @@ def ask_permission(req: ApprovalRequest) -> str:
     choices = ["y", "n"]
     label = "[bold yellow]Allow?[/bold yellow] y = yes, n = no"
     if req.always_key:
-        choices.append("a")
-        label += f", a = always allow {escape(req.always_label)} this session"
+        choices += ["a", "p"]
+        label += (
+            f"\n  a = always allow {escape(req.always_label)} this session, "
+            "p = always in this project (saved)"
+        )
     try:
         answer = Prompt.ask(label, choices=choices, default="y" if req.default else "n", console=console)
     except EOFError:
         return "no"
-    return {"y": "yes", "a": "always"}.get(answer, "no")
+    return {"y": "yes", "a": "always", "p": "project"}.get(answer, "no")
+
+
+def print_todos(todos: list[dict]) -> None:
+    marks = {"completed": "[green]☑[/green]", "in_progress": "[yellow]◐[/yellow]", "pending": "[dim]☐[/dim]"}
+    for todo in todos:
+        text = escape(todo["content"])
+        if todo["status"] == "completed":
+            text = f"[dim strike]{text}[/dim strike]"
+        elif todo["status"] == "in_progress":
+            text = f"[bold]{text}[/bold]"
+        console.print(f"  {marks.get(todo['status'], '☐')} {text}")
+
+
+def print_permission_rules(session_only: list[str], saved: list[str]) -> None:
+    if not session_only and not saved:
+        print_info("No \"always allow\" rule. They are created from the approval prompt (a or p).")
+        return
+    for rule in saved:
+        console.print(f"  [green]saved for this project[/green]  {escape(describe_rule(rule))}")
+    for rule in session_only:
+        console.print(f"  [yellow]this session only[/yellow]      {escape(describe_rule(rule))}")
+    console.print("[dim]/permissions clear removes them all.[/dim]")
+
+
+def describe_rule(rule: str) -> str:
+    kind, _, target = rule.partition(":")
+    if kind == "write":
+        return "create and change files"
+    if kind == "shell":
+        return f"shell commands starting with: {target}"
+    if kind == "fetch":
+        return f"fetch web pages from {target}"
+    if kind == "mcp":
+        return f"MCP tool {target}"
+    return rule
+
+
+class SubagentEvents(AgentEvents):
+    """Shows a sub-agent's tool calls, indented; its text goes back to the main agent."""
+
+    def on_tool_call(self, name: str, tool_input: dict) -> None:
+        console.print(f"  [dim]│ {escape(name)} {escape(_tool_summary(tool_input))}[/dim]")
+
+    def on_tool_result(self, name: str, result: str, is_error: bool) -> None:
+        if is_error:
+            first = (result.splitlines() or [""])[0][:120]
+            console.print(f"  [red]│ ↳ {escape(first)}[/red]")
+
+
+def _tool_summary(tool_input: dict) -> str:
+    for key in ("path", "command", "pattern", "url", "name", "description", "task"):
+        if tool_input.get(key):
+            summary = str(tool_input[key]).replace("\n", " ")
+            return summary[:100] + ("..." if len(summary) > 100 else "")
+    return ""
 
 
 # ── Input ────────────────────────────────────────────────────────────────────
@@ -361,6 +424,10 @@ BUILTIN_COMMANDS = {
     "/model": "Change the model",
     "/models": "List available models",
     "/tokens": "Change max output tokens",
+    "/plan": "Plan mode: look and plan, change nothing",
+    "/todos": "Show the task list",
+    "/permissions": "Show or clear \"always allow\" rules",
+    "/mcp": "Show MCP servers and their tools",
 }
 
 
@@ -417,10 +484,13 @@ def get_prompt_session(completer: Optional[Completer] = None) -> PromptSession:
     )
 
 
-def get_prompt_text(skill_name: Optional[str] = None) -> HTML:
+def get_prompt_text(skill_name: Optional[str] = None, plan_mode: bool = False) -> HTML:
+    tags = ""
+    if plan_mode:
+        tags += " <ansiyellow>[plan]</ansiyellow>"
     if skill_name:
-        return HTML(f"<prompt>terminallm</prompt> [{skill_name}] <ansiyellow>›</ansiyellow> ")
-    return HTML("<prompt>terminallm</prompt> <ansiyellow>›</ansiyellow> ")
+        tags += f" [{skill_name}]"
+    return HTML(f"<prompt>terminallm</prompt>{tags} <ansiyellow>›</ansiyellow> ")
 
 
 def read_multiline_input(session: PromptSession) -> str:

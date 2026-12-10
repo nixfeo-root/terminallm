@@ -198,7 +198,22 @@ TOOLS_PROMPT = (
     "shell commands. Use them proactively instead of asking the user to paste files. "
     "Read a file before changing it, and prefer edit_file to write_file for existing files. "
     "Paths are relative to the working directory. Changes and commands need the user's "
-    "approval: if one is denied, do not retry it; adapt or ask."
+    "approval: if one is denied, do not retry it; adapt or ask. For work with several "
+    "steps, keep a task list with update_todos so the user can follow progress."
+)
+
+PLAN_PROMPT = (
+    "Plan mode is ON. Explore with the read-only tools as much as you need, then present a "
+    "concrete plan: what you will change, in which files, in what order, and how you will "
+    "check it. Do not create or change files in this mode. Stop after the plan and wait: the "
+    "user turns plan mode off when they want you to carry it out."
+)
+
+SUBAGENT_PROMPT = (
+    "You are a sub-agent working for another AI assistant inside TerminaLLM. You received one "
+    "task and nothing else of the conversation. Work autonomously with your tools; you cannot "
+    "ask questions. Finish with a single complete report: what you found, with file paths and "
+    "exact values, what you verified, and what you could not determine."
 )
 
 SKILLS_PROMPT = (
@@ -222,8 +237,10 @@ def build_system_prompt(
     tools_enabled: bool = False,
     skills_index: str = "",
     instructions: Optional[list[tuple[str, str]]] = None,
+    plan_mode: bool = False,
+    subagent: bool = False,
 ) -> str:
-    parts = [BASE_PROMPT]
+    parts = [SUBAGENT_PROMPT if subagent else BASE_PROMPT]
 
     env = [f"- Date: {date.today().isoformat()}", f"- OS: {platform.system()} {platform.release()}"]
     if workdir is not None:
@@ -244,5 +261,7 @@ def build_system_prompt(
         parts.append(f"Active skill: {skill.name}\n\n{skill.system_prompt}")
     if memory_context:
         parts.append(memory_context)
+    if plan_mode:
+        parts.append(PLAN_PROMPT)
     parts.append(GLOBAL_PROMPT)
     return "\n\n".join(parts)

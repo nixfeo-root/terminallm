@@ -282,6 +282,11 @@ def describe_error(exc: BaseException, model_id: str = "", region: str = "") -> 
             )
         if code == "ValidationException" and "model identifier" in msg.lower():
             return f"'{model_id}' is not a valid model ID in region '{region}'. Use /model <id> or --model."
+        if code == "ValidationException" and "image" in msg.lower() and "support" in msg.lower():
+            return (
+                f"'{model_id}' does not accept images. Send the message without the image, "
+                "or switch to a model with vision using /model <id>."
+            )
         if code == "ValidationException":
             return (
                 f"Bedrock rejected the request: {msg}\n"

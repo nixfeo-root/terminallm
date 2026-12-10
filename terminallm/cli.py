@@ -25,7 +25,7 @@ from .skills import (
     make_custom_skill,
     render_command,
 )
-from .tools import Permissions, ToolBox
+from .tools import PermissionStore, Permissions, ToolBox
 
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
@@ -43,6 +43,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p.add_argument("--profile", help="AWS profile name (this run only)")
     p.add_argument("--region", help="AWS region (this run only)")
     p.add_argument("--no-tools", action="store_true", help="disable file and shell tools")
+    p.add_argument("--plan", action="store_true",
+                   help="start in plan mode: the model explores and proposes, files stay untouched")
     p.add_argument("--version", action="version", version=f"terminallm {__version__}")
     return p.parse_args(argv)
 
@@ -58,6 +60,7 @@ class AppState:
         permissions: Permissions,
         resume: bool = False,
         persist_resume: bool = True,
+        plan: bool = False,
     ):
         self.saved_cfg = saved_cfg            # what is persisted
         self.cfg = {**saved_cfg, **overrides}  # what is in effect for this run
@@ -71,9 +74,13 @@ class AppState:
         self.skills = SkillRegistry(self.workdir)
         self.instructions = load_instructions(self.workdir)
         self.commands = load_commands(self.workdir)
+        self.permissions = permissions
+        self.permissions.plan_mode = plan
+        self.sub_events: AgentEvents = AgentEvents()
         self.toolbox = ToolBox(
             self.workdir, permissions, int(self.cfg.get("shell_timeout") or 120), skills=self.skills
         )
+        self.toolbox.subagent_runner = self.run_subagent
         self.client = BedrockClient(self.cfg)
         self.agent = Agent(
             self.client, self.toolbox.specs(), self.toolbox.dispatch,
@@ -116,7 +123,28 @@ class AppState:
             self.current_skill, self.memory_context, self.custom_system,
             workdir=self.workdir, tools_enabled=self.tools_enabled,
             skills_index=self.skills.index(), instructions=self.instructions,
+            plan_mode=self.permissions.plan_mode,
         )
+
+    def run_subagent(self, task: str) -> str:
+        """Run a task in a separate conversation and return its final report."""
+        sub = Agent(
+            self.client, self.toolbox.specs(for_subagent=True), self.toolbox.dispatch,
+            max_turns=min(25, self.agent.max_turns), streaming=False,
+        )
+        system = build_system_prompt(
+            workdir=self.workdir, tools_enabled=True, skills_index=self.skills.index(),
+            instructions=self.instructions, plan_mode=self.permissions.plan_mode, subagent=True,
+        )
+        try:
+            result = sub.send(task, system=system, events=self.sub_events)
+        finally:
+            for key, n in sub.total_usage.items():
+                self.agent.total_usage[key] = self.agent.total_usage.get(key, 0) + n
+        report = result.text.strip() or "(the sub-agent returned no text)"
+        if result.hit_turn_limit:
+            report += "\n\n[The sub-agent stopped at its step limit; this report may be incomplete.]"
+        return report
 
     def checkpoint(self) -> None:
         """Keep the conversation on disk so `terminallm --continue` can pick it up."""
@@ -172,7 +200,9 @@ def compact(state: AppState, focus: str = "", automatic: bool = False) -> bool:
     return True
 
 
-def send(text: str, state: AppState, events: AgentEvents) -> Optional[TurnResult]:
+def send(
+    text: str, state: AppState, events: AgentEvents, attachments: Optional[list[dict]] = None
+) -> Optional[TurnResult]:
     """Run one user message through the agent. Returns None on failure."""
     threshold = int(state.cfg.get("compact_threshold") or 0)
     if threshold and state.agent.context_tokens > threshold:
@@ -182,7 +212,8 @@ def send(text: str, state: AppState, events: AgentEvents) -> Optional[TurnResult
     result: Optional[TurnResult] = None
     try:
         result = state.agent.send(
-            text, system=state.build_system(), events=events, use_tools=state.tools_enabled
+            text, system=state.build_system(), events=events, use_tools=state.tools_enabled,
+            attachments=attachments,
         )
     except KeyboardInterrupt:
         ui.print_warning("Interrupted.")
@@ -273,6 +304,31 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
             state.tools_enabled = arg.lower() == "on"
         status = "on" if state.tools_enabled else "off"
         ui.print_info(f"Tools: {status} · working directory: {state.workdir}")
+
+    elif verb == "/plan":
+        state.permissions.plan_mode = arg.lower() != "off"
+        if state.permissions.plan_mode:
+            ui.print_success(
+                "Plan mode on: the model can look around and propose a plan, but not change files. "
+                "/plan off when you want it carried out."
+            )
+        else:
+            ui.print_success("Plan mode off: changes are possible again, with your approval.")
+
+    elif verb == "/todos":
+        if state.toolbox.todos:
+            ui.print_todos(state.toolbox.todos)
+        else:
+            ui.print_info("No task list yet. The model creates one for work with several steps.")
+
+    elif verb == "/permissions":
+        if arg.lower() == "clear":
+            state.permissions.clear()
+            ui.print_success("All \"always allow\" rules removed for this project.")
+        else:
+            saved = sorted(state.permissions.saved)
+            session_only = sorted(state.permissions.always - state.permissions.saved)
+            ui.print_permission_rules(session_only, saved)
 
     elif verb == "/memory":
         if arg.lower() == "clear":
@@ -407,18 +463,21 @@ def make_completer(state: AppState) -> ui.InputCompleter:
 
 def run_turn(text: str, state: AppState, events: AgentEvents) -> None:
     ui.console.print()
-    text, attached = state.toolbox.expand_mentions(text)
+    text, attached, images = state.toolbox.expand_mentions(text)
     for path in attached:
         ui.print_info(f"Attached {path}")
     ui.console.print(f"[bold cyan]● {state.cfg['model_id']}[/bold cyan]")
-    result = send(text, state, events)
+    result = send(text, state, events, attachments=images)
     if result is not None:
         ui.print_usage(result.usage)
     ui.console.print()
 
 
-def run_interactive(saved_cfg: dict, overrides: dict, resume: bool) -> int:
-    state = AppState(saved_cfg, overrides, Path.cwd(), Permissions(prompt=ui.ask_permission), resume=resume)
+def run_interactive(saved_cfg: dict, overrides: dict, resume: bool, plan: bool = False) -> int:
+    permissions = Permissions(prompt=ui.ask_permission, store=PermissionStore(Path.cwd()))
+    state = AppState(saved_cfg, overrides, Path.cwd(), permissions, resume=resume, plan=plan)
+    state.toolbox.on_todos = ui.print_todos
+    state.sub_events = ui.SubagentEvents()
     events = ui.TerminalEvents()
 
     ui.print_banner()
@@ -443,7 +502,9 @@ def run_interactive(saved_cfg: dict, overrides: dict, resume: bool) -> int:
     try:
         while True:
             try:
-                user_input = prompt_session.prompt(ui.get_prompt_text(state.skill_name))
+                user_input = prompt_session.prompt(
+                    ui.get_prompt_text(state.skill_name, state.permissions.plan_mode)
+                )
             except KeyboardInterrupt:
                 ui.print_warning("Ctrl+C: type /exit (or Ctrl+D) to quit.")
                 continue
@@ -481,8 +542,10 @@ def run_interactive(saved_cfg: dict, overrides: dict, resume: bool) -> int:
 class PrintEvents(AgentEvents):
     """Answer text on stdout, tool activity on stderr."""
 
-    def __init__(self) -> None:
+    def __init__(self, prefix: str = "[tool] ", show_text: bool = True) -> None:
         self._text = ""
+        self.prefix = prefix
+        self.show_text = show_text
 
     def on_stream_start(self) -> None:
         self._text = ""
@@ -491,32 +554,40 @@ class PrintEvents(AgentEvents):
         self._text += chunk
 
     def on_stream_end(self) -> None:
-        if self._text.strip():
+        if self.show_text and self._text.strip():
             print(self._text.strip(), flush=True)
         self._text = ""
 
     def on_tool_call(self, name: str, tool_input: dict) -> None:
-        summary = (tool_input.get("path") or tool_input.get("command") or tool_input.get("pattern")
-                   or tool_input.get("name") or "")
-        print(f"[tool] {name} {summary}".rstrip(), file=sys.stderr, flush=True)
+        if name == "update_todos":
+            for todo in tool_input.get("todos") or []:
+                if isinstance(todo, dict):
+                    print(f"[todo] {todo.get('status', '?')}: {todo.get('content', '')}", file=sys.stderr, flush=True)
+            return
+        print(f"{self.prefix}{name} {ui._tool_summary(tool_input)}".rstrip(), file=sys.stderr, flush=True)
 
     def on_tool_result(self, name: str, result: str, is_error: bool) -> None:
         if is_error:
-            print(f"[tool] {result.splitlines()[0] if result else 'error'}", file=sys.stderr, flush=True)
+            first = result.splitlines()[0] if result else "error"
+            print(f"{self.prefix}{first}", file=sys.stderr, flush=True)
 
 
-def run_print(prompt: str, saved_cfg: dict, overrides: dict, auto_approve: bool, resume: bool) -> int:
+def run_print(
+    prompt: str, saved_cfg: dict, overrides: dict, auto_approve: bool, resume: bool, plan: bool = False
+) -> int:
     ui.set_console(Console(stderr=True))
     if not prompt.strip():
         ui.print_error("Empty prompt.")
         return 2
+    # Rules saved for this project still apply; anything else is refused without --yes.
+    permissions = Permissions(mode="auto" if auto_approve else "deny", store=PermissionStore(Path.cwd()))
     # A one-off prompt only touches the saved conversation when asked to continue it.
     state = AppState(
-        saved_cfg, overrides, Path.cwd(), Permissions(mode="auto" if auto_approve else "deny"),
-        resume=resume, persist_resume=resume,
+        saved_cfg, overrides, Path.cwd(), permissions, resume=resume, persist_resume=resume, plan=plan,
     )
-    prompt, _ = state.toolbox.expand_mentions(prompt)
-    result = send(prompt, state, PrintEvents())
+    state.sub_events = PrintEvents(prefix="[subagent] ", show_text=False)
+    prompt, _, images = state.toolbox.expand_mentions(prompt)
+    result = send(prompt, state, PrintEvents(), attachments=images)
     return 0 if result is not None and not result.hit_turn_limit else 1
 
 
@@ -536,8 +607,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         overrides["tools_enabled"] = False
 
     if args.prompt is not None:
-        return run_print(args.prompt, saved_cfg, overrides, args.yes, args.resume)
-    return run_interactive(saved_cfg, overrides, args.resume)
+        return run_print(args.prompt, saved_cfg, overrides, args.yes, args.resume, args.plan)
+    return run_interactive(saved_cfg, overrides, args.resume, args.plan)
 
 
 if __name__ == "__main__":
