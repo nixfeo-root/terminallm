@@ -118,6 +118,46 @@ def make_custom_skill(prompt: str) -> Skill:
     return Skill(name="custom", icon="⚡", description="Custom skill", system_prompt=prompt, source="custom")
 
 
+# ── Custom slash commands ────────────────────────────────────────────────────
+#
+# A command is a prompt kept in a file and run by typing /<name> [arguments]:
+#
+#     ~/.terminallm/commands/<name>.md          (all projects)
+#     <working directory>/.terminallm/commands/<name>.md   (overrides the above)
+#
+# The file may start with the same front matter as a skill (description).
+# "$ARGUMENTS" in the body is replaced by what follows the command; without
+# that placeholder, the arguments are appended.
+
+def load_commands(workdir: Optional[Path]) -> dict[str, Skill]:
+    commands: dict[str, Skill] = {}
+    sources = [(config_dir() / "commands", "user")]
+    if workdir:
+        sources.append((Path(workdir) / ".terminallm" / "commands", "project"))
+    for directory, source in sources:
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob("*.md")):
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            command = parse_skill_text(text, path.stem.lower())
+            if command:
+                command.name = path.stem.lower()  # the file name is what the user types
+                if _NAME_RE.match(command.name):
+                    command.source, command.path = source, path
+                    commands[command.name] = command
+    return commands
+
+
+def render_command(command: Skill, arguments: str) -> str:
+    body = command.system_prompt
+    if "$ARGUMENTS" in body:
+        return body.replace("$ARGUMENTS", arguments)
+    return f"{body}\n\n{arguments}" if arguments else body
+
+
 # ── Project instructions ─────────────────────────────────────────────────────
 
 INSTRUCTION_FILES = ("TERMINALLM.md", "AGENTS.md")

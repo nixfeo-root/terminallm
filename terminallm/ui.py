@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
+from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.history import FileHistory
+from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.styles import Style
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.live import Live
@@ -79,6 +82,12 @@ HELP_TEXT = """
   /model <id>         Change the Bedrock model
   /models [filter]    List models and inference profiles in this region
   /tokens <n>         Change max output tokens
+
+[bold white]Input[/bold white]
+  @path               Attach a file to your message (Tab completes paths)
+  Tab                 Complete commands, skill names and @files
+  Alt+Enter           New line (or Esc then Enter); pasted text keeps its lines
+  /<name> [args]      Run your own command from .terminallm/commands/<name>.md
 
 [dim]Ctrl+C interrupts a response. Use ↑↓ for input history.
 Start with `terminallm --continue` to pick up the last conversation in this folder.[/dim]
@@ -333,11 +342,76 @@ def ask_permission(req: ApprovalRequest) -> str:
 
 # ── Input ────────────────────────────────────────────────────────────────────
 
-def get_prompt_session() -> PromptSession:
+BUILTIN_COMMANDS = {
+    "/help": "Show help",
+    "/exit": "Quit",
+    "/quit": "Quit",
+    "/clear": "Clear the screen and the conversation",
+    "/compact": "Replace the conversation with a summary",
+    "/usage": "Token usage and context size",
+    "/skill": "List, pin or unpin a skill",
+    "/tools": "Enable or disable tools",
+    "/system": "Set a session system prompt",
+    "/file": "Send a file's content",
+    "/paste": "Multi-line input",
+    "/memory": "Show or clear project memory",
+    "/history": "Recent sessions in this project",
+    "/config": "Show the configuration",
+    "/setup": "Set AWS profile, region and model",
+    "/model": "Change the model",
+    "/models": "List available models",
+    "/tokens": "Change max output tokens",
+}
+
+
+class InputCompleter(Completer):
+    """Completes slash commands, skill names after /skill, and @file mentions."""
+
+    def __init__(
+        self,
+        commands: Callable[[], dict[str, str]],
+        skills: Callable[[], list[str]],
+        files: Callable[[], list[str]],
+    ):
+        self.commands, self.skills, self.files = commands, skills, files
+
+    def get_completions(self, document, complete_event):
+        text = document.text_before_cursor
+        if text.startswith("/") and " " not in text:
+            for name, meta in sorted(self.commands().items()):
+                if name.startswith(text.lower()):
+                    yield Completion(name, start_position=-len(text), display_meta=meta)
+            return
+        if text.lower().startswith("/skill ") and text.count(" ") == 1:
+            fragment = text[7:].lower()
+            for name in [*self.skills(), "off", "custom"]:
+                if name.startswith(fragment):
+                    yield Completion(name, start_position=-len(fragment))
+            return
+        mention = re.search(r"(?:^|\s)@([^\s@]*)$", text)
+        if mention:
+            fragment = mention.group(1).lower()
+            paths = self.files()
+            ranked = [p for p in paths if p.lower().startswith(fragment)]
+            ranked += [p for p in paths if fragment in p.lower() and not p.lower().startswith(fragment)]
+            for path in ranked[:30]:
+                yield Completion(path, start_position=-len(fragment))
+
+
+def get_prompt_session(completer: Optional[Completer] = None) -> PromptSession:
     ensure_dirs()
+    bindings = KeyBindings()
+
+    @bindings.add("escape", "enter")
+    def _(event) -> None:  # Esc then Enter (Alt+Enter): new line instead of sending
+        event.current_buffer.insert_text("\n")
+
     return PromptSession(
         history=FileHistory(str(config_dir() / "input_history")),
         auto_suggest=AutoSuggestFromHistory(),
+        completer=completer,
+        complete_while_typing=True,
+        key_bindings=bindings,
         style=PT_STYLE,
         mouse_support=False,
     )

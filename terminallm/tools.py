@@ -29,6 +29,9 @@ IGNORED_DIRS = {
 }
 
 
+_MENTION_RE = re.compile(r"(?<!\S)@([^\s@]+)")
+
+
 class ToolError(Exception):
     """A failure to report back to the model."""
 
@@ -247,6 +250,39 @@ class ToolBox:
             return True
         except (ValueError, OSError):
             return False
+
+    def list_files(self, limit: int = 5_000) -> list[str]:
+        """Relative paths of the project's files (for input completion)."""
+        out: list[str] = []
+        for f in self._iter_files(self.workdir):
+            out.append(f.relative_to(self.workdir).as_posix())
+            if len(out) >= limit:
+                break
+        return out
+
+    def expand_mentions(self, text: str) -> tuple[str, list[str]]:
+        """Attach the content of files mentioned as @path in a message.
+        Returns (message, attached paths). Anything that is not a readable
+        file inside the working directory is left as plain text."""
+        attached: list[str] = []
+        blocks: list[str] = []
+        for raw in _MENTION_RE.findall(text):
+            for candidate in (raw, raw.rstrip(".,;:!?)")):
+                if not candidate or candidate in attached:
+                    continue
+                try:
+                    if not self.safe_path(candidate).is_file():
+                        continue
+                except (ToolError, OSError):
+                    continue
+                content, is_error = self.dispatch("read_file", {"path": candidate})
+                if not is_error:
+                    attached.append(candidate)
+                    blocks.append(f'<file path="{candidate}">\n{content}\n</file>')
+                break
+        if not blocks:
+            return text, []
+        return text + "\n\n" + "\n\n".join(blocks), attached
 
     def _iter_files(self, base: Path) -> Iterator[Path]:
         """Files under `base`, skipping ignored directories. In a git repo,

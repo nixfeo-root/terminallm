@@ -80,6 +80,26 @@ File tools refuse any path outside the folder where `terminallm` was started. Se
 
 `run_shell` runs a real shell and is **not sandboxed**: an approved command can do anything your user can. Read commands before approving them, and be careful with `--yes`.
 
+### Writing a message
+
+- `@path/to/file` attaches that file to your message. Tab completes paths.
+- Tab also completes slash commands and skill names.
+- Alt+Enter (or Esc, then Enter) starts a new line; pasted text keeps its line breaks.
+- Ctrl+C interrupts a response without leaving the session.
+
+### Your own commands
+
+A command is a prompt you reuse. Save it as `.terminallm/commands/<name>.md` in a project, or `~/.terminallm/commands/<name>.md` for all projects, and run it with `/<name>`:
+
+```markdown
+---
+description: Prepare a release
+---
+Run the tests. If they pass, write release notes for version $ARGUMENTS from the git log.
+```
+
+`/release 1.4.0` sends that text with `$ARGUMENTS` replaced by `1.4.0`.
+
 ### Skills
 
 A skill is a folder with a `SKILL.md` file: a short description, then instructions.

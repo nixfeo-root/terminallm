@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -15,7 +16,15 @@ from . import __version__, memory, ui
 from .agent import Agent, AgentEvents, TurnResult
 from .bedrock import BedrockClient, describe_error
 from .config import DEFAULT_CONFIG, load_config, save_config
-from .skills import Skill, SkillRegistry, build_system_prompt, load_instructions, make_custom_skill
+from .skills import (
+    Skill,
+    SkillRegistry,
+    build_system_prompt,
+    load_commands,
+    load_instructions,
+    make_custom_skill,
+    render_command,
+)
 from .tools import Permissions, ToolBox
 
 
@@ -61,6 +70,7 @@ class AppState:
 
         self.skills = SkillRegistry(self.workdir)
         self.instructions = load_instructions(self.workdir)
+        self.commands = load_commands(self.workdir)
         self.toolbox = ToolBox(
             self.workdir, permissions, int(self.cfg.get("shell_timeout") or 120), skills=self.skills
         )
@@ -330,7 +340,12 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
                 ui.print_success(f"Max output tokens: {n}")
 
     else:
-        ui.print_error(f"Unknown command: {verb}. Type /help for the list.")
+        state.commands = load_commands(state.workdir)
+        command = state.commands.get(verb[1:])
+        if command:
+            run_turn(render_command(command, rest), state, events)
+        else:
+            ui.print_error(f"Unknown command: {verb}. Type /help for the list.")
 
     return True
 
@@ -371,8 +386,30 @@ def report_credentials(state: AppState) -> bool:
 
 # ── Interactive mode ─────────────────────────────────────────────────────────
 
+def make_completer(state: AppState) -> ui.InputCompleter:
+    cache: dict = {"at": 0.0, "files": []}
+
+    def commands() -> dict[str, str]:
+        custom = {f"/{c.name}": c.description for c in state.commands.values()}
+        return {**custom, **ui.BUILTIN_COMMANDS}
+
+    def files() -> list[str]:
+        if time.monotonic() - cache["at"] > 5:  # the project changes while we work
+            try:
+                cache["files"] = state.toolbox.list_files()
+            except OSError:
+                cache["files"] = []
+            cache["at"] = time.monotonic()
+        return cache["files"]
+
+    return ui.InputCompleter(commands, state.skills.names, files)
+
+
 def run_turn(text: str, state: AppState, events: AgentEvents) -> None:
     ui.console.print()
+    text, attached = state.toolbox.expand_mentions(text)
+    for path in attached:
+        ui.print_info(f"Attached {path}")
     ui.console.print(f"[bold cyan]● {state.cfg['model_id']}[/bold cyan]")
     result = send(text, state, events)
     if result is not None:
@@ -402,7 +439,7 @@ def run_interactive(saved_cfg: dict, overrides: dict, resume: bool) -> int:
     ui.print_info("Type /help for commands, or start writing.")
     ui.print_rule()
 
-    prompt_session = ui.get_prompt_session()
+    prompt_session = ui.get_prompt_session(make_completer(state))
     try:
         while True:
             try:
@@ -478,6 +515,7 @@ def run_print(prompt: str, saved_cfg: dict, overrides: dict, auto_approve: bool,
         saved_cfg, overrides, Path.cwd(), Permissions(mode="auto" if auto_approve else "deny"),
         resume=resume, persist_resume=resume,
     )
+    prompt, _ = state.toolbox.expand_mentions(prompt)
     result = send(prompt, state, PrintEvents())
     return 0 if result is not None and not result.hit_turn_limit else 1
 
