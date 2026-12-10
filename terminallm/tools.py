@@ -320,6 +320,8 @@ class ToolBox:
         self.subagent_runner: Optional[Callable[[str], str]] = None
         self.in_subagent = False
         self.allow_private_fetch = False  # tests only
+        # Set by the application: the user's hooks (hooks.HookRunner), or None.
+        self.hooks = None
         # Tools provided from outside (MCP servers): spec list and name -> callable.
         self.external_specs: list[dict] = []
         self.external_handlers: dict[str, Callable[[dict], tuple[str, bool]]] = {}
@@ -348,9 +350,24 @@ class ToolBox:
         return specs + self.external_specs
 
     def dispatch(self, name: str, tool_input: dict) -> tuple[str, bool]:
-        """Run a tool. Returns (result text, is_error)."""
+        """Run a tool, with the user's hooks around it. Returns (result text, is_error)."""
         if not isinstance(tool_input, dict):
             return f"Error: invalid input for {name}.", True
+        if self.hooks is None:
+            return self._call(name, tool_input)
+        reason = self.hooks.before(name, tool_input)
+        if reason is not None:
+            return _truncate(
+                f"Error: a hook set by the user blocked this call; the tool was not run. "
+                f"Do not retry it unchanged.\n{reason}"
+            ), True
+        text, is_error = self._call(name, tool_input)
+        note = self.hooks.after(name, tool_input, text, is_error)
+        if note:
+            text = _truncate(f"{text}\n\n[hook]\n{note}")
+        return text, is_error
+
+    def _call(self, name: str, tool_input: dict) -> tuple[str, bool]:
         external = self.external_handlers.get(name)
         if external is not None:
             try:

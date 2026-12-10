@@ -14,7 +14,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from rich.console import Console
 from rich.prompt import Prompt
 
-from . import __version__, memory, ui
+from . import __version__, hooks, memory, ui
 from .agent import Agent, AgentEvents, TurnResult
 from .bedrock import BedrockClient, describe_error
 from .config import DEFAULT_CONFIG, load_config, save_config
@@ -84,6 +84,10 @@ class AppState:
             self.workdir, permissions, int(self.cfg.get("shell_timeout") or 120), skills=self.skills
         )
         self.toolbox.subagent_runner = self.run_subagent
+        found = hooks.load_hooks()  # HookConfigError stops the start: see main
+        self.hooks = found
+        if found:
+            self.toolbox.hooks = hooks.HookRunner(found, self.workdir)
         self.client = BedrockClient(self.cfg)
         self.agent = Agent(
             self.client, self.toolbox.specs(), self.toolbox.dispatch,
@@ -403,6 +407,9 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
     elif verb == "/mcp":
         ui.print_mcp_status(state.mcp.status() if state.mcp else [])
 
+    elif verb == "/hooks":
+        ui.print_hooks(state.hooks, str(hooks.hooks_file()))
+
     elif verb == "/memory":
         if arg.lower() == "clear":
             everything = len(parts) > 2 and parts[2].lower() == "all"
@@ -558,6 +565,8 @@ def run_interactive(saved_cfg: dict, overrides: dict, resume: bool, plan: bool =
         ui.print_warning(note)
     if state.mcp:
         ui.print_info(f"MCP tools available: {len(state.mcp.tools())}  (/mcp for details)")
+    if state.hooks:
+        ui.print_info(f"Hooks active: {len(state.hooks)}  (/hooks for details)")
     ui.print_info(f"Working directory: {state.workdir}")
     for label, _ in state.instructions:
         ui.print_info(f"Loaded {label}")
@@ -688,9 +697,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.no_tools:
         overrides["tools_enabled"] = False
 
-    if args.prompt is not None:
-        return run_print(args.prompt, saved_cfg, overrides, args.yes, args.resume, args.plan)
-    return run_interactive(saved_cfg, overrides, args.resume, args.plan)
+    try:
+        if args.prompt is not None:
+            return run_print(args.prompt, saved_cfg, overrides, args.yes, args.resume, args.plan)
+        return run_interactive(saved_cfg, overrides, args.resume, args.plan)
+    except hooks.HookConfigError as e:
+        # A guard that cannot be read is never skipped: nothing runs until it is fixed.
+        ui.print_error(f"{e} Fix or remove the file, then start again.")
+        return 2
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ The virtual environment holds absolute paths: recreate it if the folder is moved
 | `terminallm/tools.py` | `ToolBox` (all built-in tools), `Permissions`, `PermissionStore` |
 | `terminallm/web.py` | Page fetching for `web_fetch`, with the public-address check |
 | `terminallm/mcp_client.py` | MCP configuration and the background event loop |
+| `terminallm/hooks.py` | The user's hooks: `hooks.json`, commands run around tool calls |
 | `terminallm/skills.py` | SKILL.md discovery, custom commands, instruction files, system prompt |
 | `terminallm/memory.py` | Per-project sessions, summaries, resume file |
 | `terminallm/ui.py` | All terminal rendering and input (Rich, prompt_toolkit) |
@@ -39,7 +40,7 @@ The virtual environment holds absolute paths: recreate it if the folder is moved
 1. **Conversation history is always valid.** Whenever `Agent.send` returns or raises (including Ctrl+C), every `toolUse` has its `toolResult`, roles alternate, and no text block is empty. `tests/test_agent.py::assert_valid_history` checks this; use it in new agent tests.
 2. **File tools stay inside the working directory.** Resolve every path with `ToolBox.safe_path`.
 3. **Anything with side effects asks first.** File changes, shell commands, web requests, MCP tool calls and starting a project's MCP server go through `Permissions.approve`. Plan mode refuses file changes even in `auto` mode.
-4. **A repository cannot grant itself anything.** Saved permissions and approvals live under the user's `~/.terminallm`, never in the project. Project-provided content (`.mcp.json`, `.terminallm/skills`, `TERMINALLM.md`, `AGENTS.md`) is untrusted input.
+4. **A repository cannot grant itself anything.** Saved permissions, approvals and hooks live under the user's `~/.terminallm`, never in the project. Project-provided content (`.mcp.json`, `.terminallm/skills`, `TERMINALLM.md`, `AGENTS.md`) is untrusted input.
 5. **No credentials, ever.** The tool does not read, write or store AWS credential files; it uses the standard credential chain. No secret in code, tests, logs or config.
 6. **Model-agnostic.** Use Converse features generically. Do not send fields only some model families accept (for example `toolResult.status`); optional features such as `prompt_caching` are opt-in.
 7. **Tool results are bounded** (`MAX_RESULT_CHARS`) and failures are returned to the model as text starting with `Error:`, never raised into the loop.

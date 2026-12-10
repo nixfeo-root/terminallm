@@ -67,6 +67,7 @@ HELP_TEXT = """
   /todos              Show the model's task list
   /permissions        Show "always allow" rules; /permissions clear removes them
   /mcp                Show connected MCP servers and their tools
+  /hooks              Show your hooks (commands run before and after tool calls)
 
 [bold white]Prompt[/bold white]
   /system <prompt>    Set a system prompt for this session
@@ -386,6 +387,19 @@ def print_mcp_status(status: list[tuple[str, str, str, list[str]]]) -> None:
                 console.print(f"    [dim]{escape(', '.join(tools))}[/dim]")
 
 
+def print_hooks(hooks: list, path: str) -> None:
+    if not hooks:
+        print_info(f"No hook. Declare yours in {path}, then restart.")
+        return
+    labels = {"before_tool": "before", "after_tool": "after "}
+    for hook in hooks:
+        console.print(
+            f"  [cyan]{labels.get(hook.event, hook.event)}[/cyan]  "
+            f"{escape(', '.join(hook.tools))}  [dim]→[/dim]  {escape(hook.command)}"
+        )
+    console.print(f"[dim]From {escape(path)}, read at start-up.[/dim]")
+
+
 def describe_rule(rule: str) -> str:
     if rule.startswith("mcpserver:"):
         return f"start the project's MCP server '{rule.split(':')[1]}'"
@@ -446,6 +460,7 @@ BUILTIN_COMMANDS = {
     "/todos": "Show the task list",
     "/permissions": "Show or clear \"always allow\" rules",
     "/mcp": "Show MCP servers and their tools",
+    "/hooks": "Show your hooks",
 }
 
 
