@@ -45,6 +45,8 @@ terminallm
 | `Run python3 -c "import calc; print(calc.add(2,3))"` | Only y / n offered: commands with `;`, `(`, `|` and the like cannot be always-allowed |
 | Answer `p` on a later prompt, quit, restart, `/permissions` | The rule is listed as saved for this project |
 | `/permissions clear` | Rules gone; next change asks again |
+| After an approved change, `/undo` | The file is back as it was, listed as restored; a file the model created is removed |
+| `/undo` again with nothing left | "Nothing to undo" |
 
 ### Plan mode and tasks
 

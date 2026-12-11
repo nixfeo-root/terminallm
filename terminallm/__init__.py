@@ -1,3 +1,3 @@
 """TerminaLLM — an agent CLI for Amazon Bedrock."""
 
-__version__ = "0.8.1"
+__version__ = "0.9.0"

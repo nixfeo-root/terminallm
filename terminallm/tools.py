@@ -39,6 +39,9 @@ MAX_IMAGE_BYTES = 3_750_000  # Bedrock's per-image limit
 TODO_STATUSES = ("pending", "in_progress", "completed")
 
 
+MAX_UNDO_TURNS = 20
+
+
 class ToolError(Exception):
     """A failure to report back to the model."""
 
@@ -146,6 +149,63 @@ class Permissions:
 
     def denial_message(self) -> str:
         return self._denial
+
+
+class FileChanges:
+    """What the file tools changed, one group per user turn, so that /undo can put it back.
+
+    Kept in memory for the session only. Shell commands and MCP tools are not tracked.
+    """
+
+    def __init__(self, workdir: Path):
+        self.workdir = workdir
+        # Each turn: path -> (content before the turn, or None if the file did not exist;
+        # content after the last change in the turn).
+        self._turns: list[dict[Path, tuple[Optional[bytes], bytes]]] = []
+
+    def begin_turn(self) -> None:
+        if self._turns and not self._turns[-1]:
+            return
+        self._turns.append({})
+        del self._turns[:-MAX_UNDO_TURNS]
+
+    def record(self, path: Path, before: Optional[bytes], after: bytes) -> None:
+        if not self._turns:
+            self._turns.append({})
+        turn = self._turns[-1]
+        first = turn[path][0] if path in turn else before
+        turn[path] = (first, after)
+
+    def clear(self) -> None:
+        self._turns = []
+
+    def undo_last(self) -> list[tuple[str, str]]:
+        """Put back the files changed in the most recent turn that changed any.
+
+        Returns (relative path, outcome) pairs; outcome is "restored", "removed",
+        "skipped" (the file changed again since, so it is left alone) or "failed: ...".
+        Empty when there is nothing to undo.
+        """
+        while self._turns and not self._turns[-1]:
+            self._turns.pop()
+        if not self._turns:
+            return []
+        outcomes = []
+        for path, (before, after) in reversed(self._turns.pop().items()):
+            name = path.relative_to(self.workdir).as_posix()
+            try:
+                current = path.read_bytes() if path.is_file() else None
+                if current != after:
+                    outcomes.append((name, "skipped"))
+                elif before is None:
+                    path.unlink()
+                    outcomes.append((name, "removed"))
+                else:
+                    path.write_bytes(before)
+                    outcomes.append((name, "restored"))
+            except OSError as e:
+                outcomes.append((name, f"failed: {e}"))
+        return outcomes
 
 
 _SHELL_META = re.compile(r"[;&|<>`$(){}\\\n]")
@@ -314,6 +374,7 @@ class ToolBox:
         self.skills = skills
         self.permissions = permissions or Permissions(mode="deny")
         self.shell_timeout = shell_timeout
+        self.changes = FileChanges(self.workdir)
         self.todos: list[dict] = []
         self.on_todos: Optional[Callable[[list[dict]], None]] = None
         # Set by the application: runs a task in a separate conversation.
@@ -489,6 +550,13 @@ class ToolBox:
             raise ToolError(f"binary file, not readable as text: {raw}")
         return data.decode("utf-8", errors="replace")
 
+    def _write(self, p: Path, text: str, existed: bool) -> None:
+        """Write a file as is (no line-ending translation) and remember it for /undo."""
+        before = p.read_bytes() if existed else None
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8", newline="")
+        self.changes.record(p, before, p.read_bytes())
+
     # ── Tools ────────────────────────────────────────────────────────────────
 
     def read_file(self, path: str, start_line: Optional[int] = None, end_line: Optional[int] = None) -> str:
@@ -524,7 +592,7 @@ class ToolBox:
         )
         if not self.permissions.approve(req):
             raise ToolError(f"{self.permissions.denial_message()} {path} was not modified.")
-        p.write_text(after, encoding="utf-8", newline="")  # as is: no line-ending translation
+        self._write(p, after, existed=True)
         return f"Edited {path} ({count} replacement{'s' if count > 1 else ''})."
 
     def write_file(self, path: str, content: str) -> str:
@@ -547,8 +615,7 @@ class ToolBox:
         )
         if not self.permissions.approve(req):
             raise ToolError(f"{self.permissions.denial_message()} {path} was not written.")
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content, encoding="utf-8", newline="")  # as is: no line-ending translation
+        self._write(p, content, existed=exists)
         return f"{'Overwrote' if exists else 'Created'} {path} ({len(content):,} characters)."
 
     def list_dir(self, path: str = ".", recursive: bool = False) -> str:

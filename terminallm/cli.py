@@ -68,6 +68,7 @@ class AppState:
         self.cfg = {**saved_cfg, **overrides}  # what is in effect for this run
         self.workdir = workdir.resolve()
         self.tools_enabled: bool = bool(self.cfg.get("tools_enabled", True))
+        self.undo_note = ""  # told to the model with the next message, after /undo
         self.memory_enabled: bool = bool(self.cfg.get("memory_enabled", True))
         self.persist_resume = persist_resume and self.memory_enabled
         self.current_skill: Optional[Skill] = None
@@ -297,6 +298,9 @@ def send(
         ui.print_info(f"Context is large ({state.agent.context_tokens:,} tokens): compacting first.")
         compact(state, automatic=True)
 
+    if state.undo_note:
+        text = f"{state.undo_note}\n\n{text}"
+    state.toolbox.changes.begin_turn()
     result: Optional[TurnResult] = None
     try:
         result = state.agent.send(
@@ -312,6 +316,7 @@ def send(
         show_client_notices(state)
     if result is None:
         return None
+    state.undo_note = ""
 
     if not result.text.strip():
         ui.print_warning("The model returned no text.")
@@ -343,6 +348,7 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
     elif verb == "/clear":
         ui.console.clear()
         state.agent.clear()
+        state.undo_note = ""
         state.checkpoint()
         ui.print_info("Conversation cleared.")
 
@@ -403,6 +409,18 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
             )
         else:
             ui.print_success("Plan mode off: changes are possible again, with your approval.")
+
+    elif verb == "/undo":
+        outcomes = state.toolbox.changes.undo_last()
+        ui.print_undo(outcomes)
+        undone = [name for name, outcome in outcomes if outcome in ("restored", "removed")]
+        if undone and state.agent.messages:
+            note = (
+                "[Note from TerminaLLM: the user undid your file changes. These files are back "
+                "to what they were before (files you had created are gone): " + ", ".join(undone) + ". "
+                "Read them again before relying on their content.]"
+            )
+            state.undo_note = f"{state.undo_note}\n{note}".strip()
 
     elif verb == "/todos":
         if state.toolbox.todos:
