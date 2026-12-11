@@ -226,7 +226,7 @@ Skills and instruction files are instructions to the model. In a repository you 
 
 ### Long conversations
 
-The conversation is summarised automatically when it grows past `compact_threshold` tokens (default 100,000; set it below your model's context window, or to 0 to disable). `/compact` does it on demand, and `/compact <focus>` tells the summary what to keep in detail.
+The conversation is summarised automatically when it grows past `compact_threshold` tokens (default 100,000; set it below your model's context window, or to 0 to disable). This is checked before each of your messages and between the steps of a long task, which then goes on from the summary. The summary calls are counted in `/usage`. `/compact` does it on demand, and `/compact <focus>` tells the summary what to keep in detail.
 
 ### Commands
 

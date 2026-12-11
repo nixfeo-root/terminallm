@@ -26,6 +26,10 @@ COMPACT_PREFIX = (
     "[The earlier part of this conversation was compacted to save context. "
     "Summary of what happened so far:]\n\n"
 )
+COMPACT_RESUME = (
+    "\n\n[You were in the middle of this work when the conversation was compacted. "
+    "Continue from where it stopped; do not start over or repeat steps already done.]"
+)
 COMPACT_SYSTEM = (
     "You compress a conversation between a user and an AI coding assistant so the "
     "assistant can continue the work without the original messages."
@@ -50,6 +54,7 @@ class AgentEvents:
     def on_stream_end(self) -> None: ...
     def on_tool_call(self, name: str, tool_input: dict) -> None: ...
     def on_tool_result(self, name: str, result: str, is_error: bool) -> None: ...
+    def on_compact(self, tokens_before: int, done: bool) -> None: ...
 
 
 @dataclass
@@ -78,6 +83,9 @@ class Agent:
         self.messages: list[dict] = []
         self.total_usage = {"inputTokens": 0, "outputTokens": 0}
         self.context_tokens = 0  # size of the conversation at the last model call
+        # Context tokens above which the conversation is compacted between two
+        # model calls of the same turn; 0 = never.
+        self.compact_threshold = 0
 
     def clear(self) -> None:
         self.messages.clear()
@@ -85,20 +93,47 @@ class Agent:
 
     # ── Compaction ───────────────────────────────────────────────────────────
 
-    def compact(self, focus: str = "") -> bool:
+    def compact(self, focus: str = "", mid_turn: bool = False, turn_usage: Optional[dict] = None) -> bool:
         """Replace the conversation with a model-written summary.
-        Returns False when there is nothing worth compacting."""
+        Returns False when there is nothing worth compacting. The tokens of
+        the summary call are counted in the session's usage (and in
+        `turn_usage` when given)."""
         if len(self.messages) < 2:
             return False
         prompt = COMPACT_PROMPT + render_conversation(self.messages) + "\n</conversation>"
         if focus:
             prompt += f"\n\nPay particular attention to: {focus}"
-        summary = self.client.complete_text(prompt, max_tokens=2500, system=COMPACT_SYSTEM)
+        resp = self.client.converse(
+            [{"role": "user", "content": [{"text": prompt}]}], system=COMPACT_SYSTEM, max_tokens=2500
+        )
+        self._count(resp.usage, turn_usage)
+        summary = resp.text.strip()
         if not summary:
             return False
+        if mid_turn:
+            summary += COMPACT_RESUME
         self.messages[:] = [{"role": "user", "content": [{"text": COMPACT_PREFIX + summary}]}]
         self.context_tokens = 0
         return True
+
+    def _count(self, usage: dict, turn_usage: Optional[dict] = None) -> None:
+        for key in USAGE_KEYS:
+            n = int(usage.get(key, 0) or 0)
+            for target in (self.total_usage, turn_usage):
+                if target is not None and (n or key in target):
+                    target[key] = target.get(key, 0) + n
+
+    def _compact_if_large(self, events: AgentEvents, result: TurnResult) -> bool:
+        """Between two model calls of a turn. A failure leaves the conversation as it was."""
+        if not self.compact_threshold or self.context_tokens <= self.compact_threshold:
+            return False
+        before = self.context_tokens
+        try:
+            done = self.compact(mid_turn=True, turn_usage=result.usage)
+        except Exception:  # noqa: BLE001 - the turn goes on with the full conversation
+            done = False
+        events.on_compact(before, done)
+        return done
 
     # ── One user message → final answer ──────────────────────────────────────
 
@@ -147,7 +182,11 @@ class Agent:
         specs = self.tool_specs if tools_on else None
         texts: list[str] = []
 
-        for _ in range(self.max_turns):
+        compacted_at = -2
+        for step in range(self.max_turns):
+            # Not twice in a row: if a summary alone is over the threshold, compacting again cannot help.
+            if step and step - compacted_at > 1 and self._compact_if_large(events, result):
+                compacted_at = step
             events.on_stream_start()
             try:
                 if self.streaming:
@@ -164,11 +203,7 @@ class Agent:
             result.model_calls += 1
             result.stop_reason = resp.stop_reason
             self.context_tokens = sum(int(resp.usage.get(k, 0) or 0) for k in USAGE_KEYS)
-            for key in USAGE_KEYS:
-                n = int(resp.usage.get(key, 0) or 0)
-                if n or key in result.usage:
-                    result.usage[key] = result.usage.get(key, 0) + n
-                    self.total_usage[key] = self.total_usage.get(key, 0) + n
+            self._count(resp.usage, result.usage)
 
             content = list(resp.content)
             tool_uses = [b["toolUse"] for b in content if "toolUse" in b]

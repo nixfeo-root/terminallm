@@ -8,7 +8,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from terminallm import memory
-from terminallm.agent import COMPACT_PREFIX, Agent, render_conversation
+from terminallm.agent import COMPACT_PREFIX, COMPACT_RESUME, Agent, AgentEvents, render_conversation
 from terminallm.bedrock import BedrockClient
 from terminallm.cli import AppState, parse_args
 from terminallm.config import DEFAULT_CONFIG, config_dir
@@ -161,6 +161,88 @@ def test_auto_compaction_before_a_turn(make_client, tmp_path, monkeypatch):
     assert result is not None and len(runtime.requests) == 2
     assert state.agent.messages[0]["content"][0]["text"].startswith(COMPACT_PREFIX)
     assert memory.load_resume(str(tmp_path.resolve())) == state.agent.messages
+
+
+def big(content, stop_reason, tokens):
+    """A scripted model answer that reports a large context."""
+    return (content, stop_reason, {"inputTokens": tokens, "outputTokens": 5})
+
+
+def test_compaction_inside_a_long_turn(make_client):
+    client, runtime = make_client([
+        big([tool_use("echo", {"v": "one"})], "tool_use", 900),
+        ([{"text": "SUMMARY so far"}], "end_turn"),
+        ([tool_use("echo", {"v": "two"}, "t2")], "tool_use"),
+        ([{"text": "all done"}], "end_turn"),
+    ])
+    agent = Agent(client, SPECS, echo)
+    agent.compact_threshold = 500
+    seen = []
+
+    class Events(AgentEvents):
+        def on_compact(self, tokens_before, done):
+            seen.append((tokens_before, done))
+
+    result = agent.send("a long job", events=Events())
+    assert result.text == "all done" and seen == [(905, True)]
+    assert_valid_history(agent.messages)
+    # The summary call saw the work so far, without tools.
+    summary_request = runtime.requests[1]
+    assert "toolConfig" not in summary_request
+    assert "TOOL RESULT: echo:one" in summary_request["messages"][0]["content"][0]["text"]
+    # The turn went on from the summary alone, told to continue.
+    resumed = runtime.requests[2]["messages"]
+    assert len(resumed) == 1 and resumed[0]["role"] == "user"
+    text = resumed[0]["content"][0]["text"]
+    assert text.startswith(COMPACT_PREFIX) and "SUMMARY so far" in text and text.endswith(COMPACT_RESUME)
+    # Every call is counted, the summary one included: 905 + 3 x 15.
+    assert sum(result.usage.values()) == 950 and sum(agent.total_usage.values()) == 950
+
+
+def test_a_failed_compaction_inside_a_turn_does_not_stop_it(make_client):
+    client, runtime = make_client([
+        big([tool_use("echo", {"v": "one"})], "tool_use", 900),
+        ClientError({"Error": {"Code": "ThrottlingException", "Message": "slow down"}}, "Converse"),
+        ([{"text": "done anyway"}], "end_turn"),
+    ])
+    agent = Agent(client, SPECS, echo)
+    agent.compact_threshold = 500
+    seen = []
+
+    class Events(AgentEvents):
+        def on_compact(self, tokens_before, done):
+            seen.append(done)
+
+    assert agent.send("go", events=Events()).text == "done anyway"
+    assert seen == [False] and len(runtime.requests[2]["messages"]) == 3
+    assert_valid_history(agent.messages)
+
+
+def test_no_compaction_twice_in_a_row_or_without_a_threshold(make_client):
+    steps = [big([tool_use("echo", {"v": str(i)}, f"t{i}")], "tool_use", 900) for i in range(3)]
+    client, runtime = make_client([
+        steps[0], ([{"text": "S1"}], "end_turn"),
+        steps[1],            # still large right after a summary: not compacted again at once
+        steps[2], ([{"text": "S2"}], "end_turn"),
+        ([{"text": "end"}], "end_turn"),
+    ])
+    agent = Agent(client, SPECS, echo)
+    agent.compact_threshold = 500
+    assert agent.send("go").text == "end" and len(runtime.requests) == 6
+    assert_valid_history(agent.messages)
+
+    client, runtime = make_client([steps[0], ([{"text": "end"}], "end_turn")])
+    agent = Agent(client, SPECS, echo)
+    assert agent.send("go").text == "end" and len(runtime.requests) == 2
+
+
+def test_manual_compaction_is_counted_in_the_session_usage(make_client):
+    client, _ = make_client([([{"text": "hi"}], "end_turn"), ([{"text": "the summary"}], "end_turn")])
+    agent = Agent(client, SPECS, echo)
+    agent.send("hello")
+    assert sum(agent.total_usage.values()) == 15
+    assert agent.compact() is True
+    assert sum(agent.total_usage.values()) == 30
 
 
 # ── Resume ───────────────────────────────────────────────────────────────────

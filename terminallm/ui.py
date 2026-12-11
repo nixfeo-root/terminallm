@@ -293,6 +293,12 @@ _TOOL_ICONS = {
 }
 
 
+def compact_note(tokens_before: int, done: bool) -> str:
+    if done:
+        return f"Context was large ({tokens_before:,} tokens): conversation compacted into a summary, work continues."
+    return f"Context is large ({tokens_before:,} tokens) but compaction failed; continuing with the full conversation."
+
+
 class TerminalEvents(AgentEvents):
     """Agent events rendered in the terminal."""
 
@@ -313,6 +319,9 @@ class TerminalEvents(AgentEvents):
             return  # the list itself is shown instead
         summary = _tool_summary(tool_input)
         console.print(f"[dim]{_TOOL_ICONS.get(name, '🔧')} {escape(name)}[/dim] [cyan]{escape(summary)}[/cyan]")
+
+    def on_compact(self, tokens_before: int, done: bool) -> None:
+        (print_info if done else print_warning)(compact_note(tokens_before, done))
 
     def on_tool_result(self, name: str, result: str, is_error: bool) -> None:
         if name == "update_todos" and not is_error:
@@ -434,6 +443,9 @@ def describe_rule(rule: str) -> str:
 
 class SubagentEvents(AgentEvents):
     """Shows a sub-agent's tool calls, indented; its text goes back to the main agent."""
+
+    def on_compact(self, tokens_before: int, done: bool) -> None:
+        console.print(f"  [dim]│ {escape(compact_note(tokens_before, done))}[/dim]")
 
     def on_tool_call(self, name: str, tool_input: dict) -> None:
         console.print(f"  [dim]│ {escape(name)} {escape(_tool_summary(tool_input))}[/dim]")
