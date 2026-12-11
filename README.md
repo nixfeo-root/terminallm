@@ -9,6 +9,8 @@ The default model is `us.amazon.ergo-1.0`. Any Bedrock model that supports the C
 
 > Status: alpha. Interfaces and file formats may still change.
 
+A one-page overview of everything it does, and how far each part has been checked, is in [docs/FEATURES.md](docs/FEATURES.md).
+
 ## Install
 
 Requires Python 3.11+. Developed on macOS; the test suite also runs on Linux and Windows. On Windows, shell commands go through `cmd.exe`, and interactive use has not been checked by hand yet.
