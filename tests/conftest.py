@@ -3,11 +3,15 @@ import pytest
 from terminallm.bedrock import BedrockClient
 
 
+DEFAULT_USAGE = {"inputTokens": 10, "outputTokens": 5}
+
+
 class FakeRuntime:
     """Stands in for the boto3 bedrock-runtime client. No network.
 
     `script` is a list of responses, consumed one per model call. Each item is
-    either (content_blocks, stop_reason) or an exception instance to raise.
+    either (content_blocks, stop_reason), optionally followed by the usage to
+    report, or an exception instance to raise.
     """
 
     def __init__(self, script):
@@ -20,22 +24,23 @@ class FakeRuntime:
         item = self.script.pop(0)
         if isinstance(item, BaseException):
             raise item
-        return item
+        content, stop_reason, *usage = item
+        return content, stop_reason, (usage[0] if usage else dict(DEFAULT_USAGE))
 
     def converse(self, **kwargs):
-        content, stop_reason = self._next(kwargs)
+        content, stop_reason, usage = self._next(kwargs)
         return {
             "output": {"message": {"role": "assistant", "content": content}},
             "stopReason": stop_reason,
-            "usage": {"inputTokens": 10, "outputTokens": 5},
+            "usage": usage,
         }
 
     def converse_stream(self, **kwargs):
-        content, stop_reason = self._next(kwargs)
-        return {"stream": list(_events(content, stop_reason))}
+        content, stop_reason, usage = self._next(kwargs)
+        return {"stream": list(_events(content, stop_reason, usage))}
 
 
-def _events(content, stop_reason):
+def _events(content, stop_reason, usage):
     import json
 
     yield {"messageStart": {"role": "assistant"}}
@@ -60,7 +65,7 @@ def _events(content, stop_reason):
                 "reasoningContent": {"signature": r["signature"]}}}}
         yield {"contentBlockStop": {"contentBlockIndex": i}}
     yield {"messageStop": {"stopReason": stop_reason}}
-    yield {"metadata": {"usage": {"inputTokens": 10, "outputTokens": 5}}}
+    yield {"metadata": {"usage": usage}}
 
 
 def tool_use(name, tool_input, tool_id="t1"):

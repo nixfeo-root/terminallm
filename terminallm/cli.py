@@ -95,6 +95,7 @@ class AppState:
             max_turns=int(self.cfg.get("max_turns") or 50),
             streaming=bool(self.cfg.get("streaming", True)),
         )
+        self.agent.compact_threshold = int(self.cfg.get("compact_threshold") or 0)
         self.session = memory.new_session(str(self.workdir))
         self.memory_context = memory.build_memory_context(str(self.workdir)) if self.memory_enabled else ""
         self.resumed = 0
@@ -210,6 +211,7 @@ class AppState:
             self.client, self.toolbox.specs(for_subagent=True), self.toolbox.dispatch,
             max_turns=min(25, self.agent.max_turns), streaming=False,
         )
+        sub.compact_threshold = self.agent.compact_threshold
         system = build_system_prompt(
             workdir=self.workdir, tools_enabled=True, skills_index=self.skills.index(),
             instructions=self.instructions, plan_mode=self.permissions.plan_mode, subagent=True,
@@ -652,6 +654,10 @@ class PrintEvents(AgentEvents):
         self._text = ""
         self.prefix = prefix
         self.show_text = show_text
+
+    def on_compact(self, tokens_before: int, done: bool) -> None:
+        who = self.prefix if self.prefix != "[tool] " else ""  # only a sub-agent needs naming
+        ui.print_info(who + ui.compact_note(tokens_before, done))
 
     def on_stream_start(self) -> None:
         self._text = ""
