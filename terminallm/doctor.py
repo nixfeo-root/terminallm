@@ -1,0 +1,139 @@
+"""`terminallm doctor`: check, step by step, that everything needed to work is there.
+
+Each check says what was found and, when something is wrong, what to do about it.
+The model checks send three tiny requests (a few dozen tokens in total).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterator
+
+from botocore.exceptions import BotoCoreError, ClientError
+
+from . import hooks
+from .bedrock import BedrockClient, describe_error
+from .config import config_file
+from .mcp_client import load_server_configs
+
+OK, WARN, FAIL, SKIP = "ok", "warn", "fail", "skip"
+PROMPT = [{"role": "user", "content": [{"text": "Reply with the single word OK."}]}]
+MAX_TOKENS = 16
+PING_TOOL = {"toolSpec": {
+    "name": "ping",
+    "description": "Does nothing. Only here to check that tools are accepted.",
+    "inputSchema": {"json": {"type": "object", "properties": {}, "required": []}},
+}}
+
+
+@dataclass
+class Check:
+    status: str       # OK, WARN, FAIL or SKIP
+    label: str
+    detail: str = ""
+    advice: str = ""  # what to do, when something is wrong
+
+
+def run(cfg: dict, workdir: Path, client: BedrockClient) -> Iterator[Check]:
+    """Yield the checks one by one, so each can be shown as soon as it is known."""
+    yield _settings()
+    yield _hooks()
+    yield _mcp(workdir)
+
+    ok, message = client.check_credentials()
+    if not ok:
+        yield Check(FAIL, "AWS credentials", "", message)
+        for label in ("Model answers", "Streaming", "Tools", "Model list"):
+            yield Check(SKIP, label, "not tried without credentials")
+        return
+    yield Check(OK, "AWS credentials", message)
+
+    model, region = client.model_id, cfg.get("region") or ""
+    where = f"{model} in {region}" if region else model
+
+    answers = _timed(lambda: client.converse(PROMPT, max_tokens=MAX_TOKENS), model, region)
+    if answers.status != OK:
+        yield Check(FAIL, "Model answers", where, answers.advice)
+        yield Check(SKIP, "Streaming", "not tried: the model did not answer")
+        yield Check(SKIP, "Tools", "not tried: the model did not answer")
+    else:
+        yield Check(OK, "Model answers", f"{where}, {answers.detail}")
+
+        streaming = _timed(lambda: client.converse_stream(PROMPT), model, region)
+        if streaming.status == OK:
+            yield Check(OK, "Streaming", streaming.detail)
+        else:
+            yield Check(
+                WARN, "Streaming", "answers arrive, but not as a stream",
+                f"{streaming.advice}\nStreaming needs bedrock:InvokeModelWithResponseStream. "
+                "Without it, set \"streaming\": false in the settings file.",
+            )
+
+        tools = _timed(
+            lambda: client.converse(PROMPT, tool_specs=[PING_TOOL], max_tokens=MAX_TOKENS), model, region
+        )
+        if tools.status == OK:
+            yield Check(OK, "Tools", "the model accepts tool definitions")
+        else:
+            yield Check(
+                WARN, "Tools", "the model refused a request that offers a tool",
+                f"{tools.advice}\nWith this model TerminaLLM can only chat (--no-tools). "
+                "To let it work on files, pick a model that supports tools with /model <id>.",
+            )
+
+    try:
+        count = len(client.list_models())
+    except (ClientError, BotoCoreError):
+        # Many identities may invoke a model without being allowed to list them: not a problem.
+        yield Check(SKIP, "Model list", "not open to your identity; optional, only /models needs it")
+    else:
+        yield Check(OK, "Model list", f"{count} models and inference profiles visible")
+
+
+def _timed(call, model: str, region: str) -> Check:
+    start = time.monotonic()
+    try:
+        call()
+    except (ClientError, BotoCoreError) as e:
+        return Check(FAIL, "", "", describe_error(e, model, region))
+    return Check(OK, "", f"{time.monotonic() - start:.1f} s")
+
+
+def _settings() -> Check:
+    path = config_file()
+    if not path.exists():
+        return Check(OK, "Settings", f"no settings file yet, defaults in use ({path})")
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as e:
+        return Check(
+            WARN, "Settings", f"{path} cannot be read, defaults in use",
+            f"{e}\nFix the file, or remove it and run /setup.",
+        )
+    if not isinstance(stored, dict):
+        return Check(WARN, "Settings", f"{path} is not a JSON object, defaults in use",
+                     "Fix the file, or remove it and run /setup.")
+    return Check(OK, "Settings", str(path))
+
+
+def _hooks() -> Check:
+    try:
+        found = hooks.load_hooks()
+    except hooks.HookConfigError as e:
+        return Check(FAIL, "Hooks", "", f"{e}\nTerminaLLM does not start until the file is fixed or removed.")
+    return Check(OK, "Hooks", f"{len(found)} declared" if found else "none declared")
+
+
+def _mcp(workdir: Path) -> Check:
+    servers, problems = load_server_configs(workdir)
+    detail = f"{len(servers)} declared (not started by this check)" if servers else "none declared"
+    if problems:
+        return Check(WARN, "MCP servers", detail, "\n".join(problems))
+    return Check(OK, "MCP servers", detail)
+
+
+def failed(checks: list[Check]) -> bool:
+    return any(c.status == FAIL for c in checks)

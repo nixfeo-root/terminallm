@@ -87,6 +87,7 @@ HELP_TEXT = """
 [bold white]Configuration[/bold white]
   /config             Show the current configuration
   /setup              Set AWS profile, region and model
+  /doctor             Check AWS access, the model and your settings
   /model <id>         Change the Bedrock model
   /models [filter]    List models and inference profiles in this region
   /tokens <n>         Change max output tokens
@@ -414,6 +415,29 @@ def print_mcp_login(name: str, address: str) -> None:
     )
 
 
+def print_check(check) -> None:
+    marks = {
+        "ok": "[bold green]✓[/bold green]", "warn": "[bold yellow]![/bold yellow]",
+        "fail": "[bold red]✗[/bold red]", "skip": "[dim]-[/dim]",
+    }
+    detail = f"  [dim]{escape(check.detail)}[/dim]" if check.detail else ""
+    console.print(f"{marks.get(check.status, '?')} {escape(check.label)}{detail}", soft_wrap=True)
+    for line in check.advice.splitlines():
+        console.print(f"    {escape(line)}", soft_wrap=True)
+
+
+def print_doctor_summary(checks: list) -> None:
+    failed = sum(c.status == "fail" for c in checks)
+    warned = sum(c.status == "warn" for c in checks)
+    console.print()
+    if failed:
+        print_error(f"{failed} problem{'s' if failed > 1 else ''} to fix before TerminaLLM can work.")
+    elif warned:
+        print_warning(f"Ready to work, with {warned} point{'s' if warned > 1 else ''} to look at above.")
+    else:
+        print_success("Everything is ready.")
+
+
 def print_undo(outcomes: list[tuple[str, str]]) -> None:
     if not outcomes:
         print_info("Nothing to undo: no file change made by the model in this session is left to put back.")
@@ -509,6 +533,7 @@ BUILTIN_COMMANDS = {
     "/permissions": "Show or clear \"always allow\" rules",
     "/mcp": "Show MCP servers and their tools",
     "/hooks": "Show your hooks",
+    "/doctor": "Check AWS access, the model and your settings",
 }
 
 
