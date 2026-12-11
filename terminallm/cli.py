@@ -35,6 +35,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         prog="terminallm",
         description="Agent CLI for Amazon Bedrock. Run it from the folder you want to work in.",
     )
+    p.add_argument("command", nargs="?", choices=["doctor"],
+                   help="doctor: check AWS access, the model and your settings, then exit")
     p.add_argument("-p", "--print", dest="prompt", metavar="PROMPT",
                    help="run one prompt non-interactively, print the answer and exit")
     p.add_argument("-c", "--continue", dest="resume", action="store_true",
@@ -422,6 +424,9 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
             )
             state.undo_note = f"{state.undo_note}\n{note}".strip()
 
+    elif verb == "/doctor":
+        run_doctor(state.cfg, state.workdir, state.client)
+
     elif verb == "/todos":
         if state.toolbox.todos:
             ui.print_todos(state.toolbox.todos)
@@ -726,6 +731,27 @@ def run_print(
     return 0 if result is not None and not result.hit_turn_limit else 1
 
 
+def run_doctor(cfg: dict, workdir: Path, client: Optional[BedrockClient] = None) -> int:
+    """Show every check as it completes. Returns 1 when something essential fails."""
+    from . import doctor
+
+    ui.print_info(
+        f"TerminaLLM {__version__} · checking your set-up. "
+        "The model checks send three tiny requests."
+    )
+    checks = []
+    steps = doctor.run(cfg, workdir, client or BedrockClient(cfg))
+    while True:
+        with ui.status("Checking..."):
+            check = next(steps, None)
+        if check is None:
+            break
+        checks.append(check)
+        ui.print_check(check)
+    ui.print_doctor_summary(checks)
+    return 1 if doctor.failed(checks) else 0
+
+
 # ── Entry point ──────────────────────────────────────────────────────────────
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -742,6 +768,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         overrides["tools_enabled"] = False
 
     try:
+        if args.command == "doctor":
+            return run_doctor({**saved_cfg, **overrides}, Path.cwd())
         if args.prompt is not None:
             return run_print(args.prompt, saved_cfg, overrides, args.yes, args.resume, args.plan)
         return run_interactive(saved_cfg, overrides, args.resume, args.plan)

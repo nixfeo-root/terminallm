@@ -34,6 +34,15 @@ terminallm
 | Ask for a long essay, press Ctrl+C mid-answer | "Interrupted", prompt returns, next message works |
 | `/exit`, then `terminallm --continue` | "Continuing the last conversation"; it remembers the code word |
 
+### Doctor
+
+| Try | Expect |
+|---|---|
+| `terminallm doctor` | Eight lines with a mark each, then "Everything is ready." or the points to look at; exit code 0 |
+| `terminallm doctor --model no.such-model` | "Model answers" fails with what to do; streaming and tools are skipped; exit code 1 |
+| `AWS_PROFILE=nope terminallm doctor` | "AWS credentials" fails, no model call is tried |
+| `/doctor` inside a session | The same checks, then back to the prompt |
+
 ### Changes and approvals
 
 | Try | Expect |

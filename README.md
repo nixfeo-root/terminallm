@@ -51,6 +51,14 @@ Your identity needs permission to invoke the model, and model access must be ena
 
 Narrow `Resource` to the models you use. `/models` additionally needs `bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles`; everything else works without them.
 
+### Checking your set-up
+
+```bash
+terminallm doctor
+```
+
+It checks, one line each: your settings file, hooks and MCP declarations, AWS credentials, that the model answers, that streaming works, that the model accepts tools, and whether your identity may list models. Whatever is wrong comes with what to do about it. The model checks send three tiny requests (a few dozen tokens). The exit code is 1 when something essential fails, so it can be used in a script. `/doctor` does the same from inside a session.
+
 ## Use
 
 ```bash
@@ -258,6 +266,7 @@ The conversation is summarised automatically when it grows past `compact_thresho
 | `/permissions`, `/permissions clear` | Show or remove "always allow" rules |
 | `/mcp`, `/mcp logout <name>` | Show MCP servers and their tools; forget an OAuth sign-in |
 | `/hooks` | Show your hooks |
+| `/doctor` | Check AWS access, the model and your settings |
 | `/clear` | Clear screen and conversation |
 | `/exit` | Quit (also Ctrl+D). Ctrl+C interrupts a response. |
 
@@ -295,6 +304,7 @@ terminallm/
 ├── web.py       # safe page fetching for web_fetch
 ├── mcp_client.py  # MCP servers: configuration, connection, tool calls
 ├── mcp_oauth.py   # OAuth sign-in for remote MCP servers, token file
+├── doctor.py    # terminallm doctor: set-up checks
 ├── hooks.py     # your hooks: commands run before and after tool calls
 ├── memory.py    # per-project sessions and summaries
 ├── skills.py    # SKILL.md discovery, project instructions, system prompt
