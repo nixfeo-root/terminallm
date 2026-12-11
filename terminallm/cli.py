@@ -43,6 +43,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
                    help="continue the last conversation held in this folder")
     p.add_argument("--yes", action="store_true",
                    help="with --print: allow file changes and shell commands without asking")
+    p.add_argument("--json", dest="as_json", action="store_true",
+                   help="with --print: write one JSON object (answer, usage, tools used) instead of text")
     p.add_argument("--model", help="Bedrock model or inference profile ID (this run only)")
     p.add_argument("--profile", help="AWS profile name (this run only)")
     p.add_argument("--region", help="AWS region (this run only)")
@@ -71,6 +73,7 @@ class AppState:
         self.workdir = workdir.resolve()
         self.tools_enabled: bool = bool(self.cfg.get("tools_enabled", True))
         self.prices, self.price_problems = pricing.parse_prices(self.cfg.get("prices"))
+        self.last_error = ""  # why the last message failed, for --json
         self.undo_note = ""  # told to the model with the next message, after /undo
         self.memory_enabled: bool = bool(self.cfg.get("memory_enabled", True))
         self.persist_resume = persist_resume and self.memory_enabled
@@ -307,6 +310,7 @@ def send(
 
     if state.undo_note:
         text = f"{state.undo_note}\n\n{text}"
+    state.last_error = ""
     state.toolbox.changes.begin_turn()
     result: Optional[TurnResult] = None
     try:
@@ -315,9 +319,11 @@ def send(
             attachments=attachments,
         )
     except KeyboardInterrupt:
-        ui.print_warning("Interrupted.")
+        state.last_error = "Interrupted."
+        ui.print_warning(state.last_error)
     except (ClientError, BotoCoreError) as e:
-        ui.print_error(_describe(e, state))
+        state.last_error = _describe(e, state)
+        ui.print_error(state.last_error)
     finally:
         state.checkpoint()
         show_client_notices(state)
@@ -725,12 +731,56 @@ class PrintEvents(AgentEvents):
             print(f"{self.prefix}{first}", file=sys.stderr, flush=True)
 
 
+class JsonEvents(PrintEvents):
+    """For --json: nothing on stdout until the end; remembers the tools that were called."""
+
+    def __init__(self) -> None:
+        super().__init__(show_text=False)
+        self.tools: list[dict] = []
+
+    def on_tool_call(self, name: str, tool_input: dict) -> None:
+        super().on_tool_call(name, tool_input)
+        self.tools.append({"name": name, "error": False})
+
+    def on_tool_result(self, name: str, result: str, is_error: bool) -> None:
+        super().on_tool_result(name, result, is_error)
+        if self.tools and self.tools[-1]["name"] == name:
+            self.tools[-1]["error"] = is_error
+
+
+def json_report(state: Optional[AppState], result: Optional[TurnResult], tools: list[dict], error: str) -> str:
+    """The one object written on stdout by --print --json."""
+    usage = result.usage if result is not None else {}
+    price = state.prices.get(state.client.model_id) if state is not None else None
+    if result is not None and result.hit_turn_limit:
+        error = f"Stopped after {state.agent.max_turns} model calls (max_turns)."
+    return json.dumps({
+        "ok": result is not None and not result.hit_turn_limit,
+        "result": result.text.strip() if result is not None else "",
+        "error": error or None,
+        "model": state.client.model_id if state is not None else None,
+        "stop_reason": result.stop_reason if result is not None else None,
+        "model_calls": result.model_calls if result is not None else 0,
+        "usage": {
+            "input_tokens": int(usage.get("inputTokens", 0) or 0),
+            "output_tokens": int(usage.get("outputTokens", 0) or 0),
+            "cache_read_tokens": int(usage.get("cacheReadInputTokens", 0) or 0),
+            "cache_write_tokens": int(usage.get("cacheWriteInputTokens", 0) or 0),
+        },
+        "cost_usd": round(pricing.cost(usage, price), 6) if price and result is not None else None,
+        "tools": tools,
+    }, ensure_ascii=False)
+
+
 def run_print(
-    prompt: str, saved_cfg: dict, overrides: dict, auto_approve: bool, resume: bool, plan: bool = False
+    prompt: str, saved_cfg: dict, overrides: dict, auto_approve: bool, resume: bool, plan: bool = False,
+    as_json: bool = False, client: Optional[BedrockClient] = None,
 ) -> int:
     ui.set_console(Console(stderr=True))
     if not prompt.strip():
         ui.print_error("Empty prompt.")
+        if as_json:
+            print(json_report(None, None, [], "Empty prompt."), flush=True)
         return 2
     # Rules saved for this project still apply; anything else is refused without --yes.
     permissions = Permissions(mode="auto" if auto_approve else "deny", store=PermissionStore(Path.cwd()))
@@ -738,14 +788,19 @@ def run_print(
     state = AppState(
         saved_cfg, overrides, Path.cwd(), permissions, resume=resume, persist_resume=resume, plan=plan,
     )
+    if client is not None:
+        state.client = state.agent.client = client
     state.sub_events = PrintEvents(prefix="[subagent] ", show_text=False)
     for note in state.start_mcp():
         ui.print_warning(note)
     prompt, _, images = state.toolbox.expand_mentions(prompt)
+    events = JsonEvents() if as_json else PrintEvents()
     try:
-        result = send(prompt, state, PrintEvents(), attachments=images)
+        result = send(prompt, state, events, attachments=images)
     finally:
         state.close_mcp()
+    if as_json:
+        print(json_report(state, result, events.tools, state.last_error), flush=True)
     return 0 if result is not None and not result.hit_turn_limit else 1
 
 
@@ -789,7 +844,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.command == "doctor":
             return run_doctor({**saved_cfg, **overrides}, Path.cwd())
         if args.prompt is not None:
-            return run_print(args.prompt, saved_cfg, overrides, args.yes, args.resume, args.plan)
+            return run_print(
+                args.prompt, saved_cfg, overrides, args.yes, args.resume, args.plan, args.as_json,
+            )
+        if args.as_json:
+            ui.print_error("--json goes with --print.")
+            return 2
         return run_interactive(saved_cfg, overrides, args.resume, args.plan)
     except hooks.HookConfigError as e:
         # A guard that cannot be read is never skipped: nothing runs until it is fixed.

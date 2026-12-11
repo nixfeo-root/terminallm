@@ -147,6 +147,8 @@ terminallm -p "List the files here"                     # reads, answers, exits 
 terminallm -p "Delete notes.txt"                        # refused without --yes
 terminallm -p "Summarize @notes.txt" --no-tools         # file attached, no tools
 terminallm -p "hello" --model not.a-model               # clear error, exit code 1
+terminallm -p "List the files here" --json              # one JSON object on stdout: ok true, result, usage, tools
+terminallm -p "hello" --model not.a-model --json        # ok false, the reason in "error", exit code 1
 ```
 
 ## Reporting what you find
