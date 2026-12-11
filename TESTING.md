@@ -89,6 +89,10 @@ Put a server you trust in `~/.terminallm/mcp.json` (format in the README), resta
 | `/mcp` | The server in green with its tools, or in red with the reason |
 | Ask for something that needs one of its tools | Approval prompt showing the tool and its arguments |
 | Put a server in a project's `.mcp.json`, restart there | You are asked before it starts; answering `n` leaves it off |
+| A remote server with `"auth": "oauth"` in `~/.terminallm/mcp.json`, restart | An address to open; after signing in, the start goes on and its tools are listed |
+| Restart again | No sign-in asked |
+| `/mcp logout <name>`, restart | Sign-in asked again |
+| `terminallm -p "hello"` while signed out | A warning that the server needs a sign-in; the answer still comes |
 
 ### Hooks
 

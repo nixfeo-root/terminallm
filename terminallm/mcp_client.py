@@ -4,7 +4,8 @@ Configuration uses the usual `mcpServers` layout:
 
     {"mcpServers": {
         "files":  {"command": "npx", "args": ["-y", "some-mcp-server"], "env": {"KEY": "${MY_KEY}"}},
-        "remote": {"url": "https://example.com/mcp", "headers": {"Authorization": "Bearer ${TOKEN}"}}
+        "remote": {"url": "https://example.com/mcp", "headers": {"Authorization": "Bearer ${TOKEN}"}},
+        "signin": {"url": "https://example.com/mcp", "auth": "oauth"}
     }}
 
 It is read from two places:
@@ -15,6 +16,8 @@ It is read from two places:
 A project file can make your machine run any command, so each of its servers
 must be approved by the user before it is started. `${NAME}` is replaced from
 the environment, so secrets do not have to be written in these files.
+"auth": "oauth" (your own servers only) signs in through the browser; see
+mcp_oauth.py.
 
 The MCP SDK is asynchronous; the rest of TerminaLLM is not. All servers live
 on one event loop in a background thread, and calls are handed over to it.
@@ -28,6 +31,7 @@ import json
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -50,12 +54,16 @@ class ServerConfig:
     cwd: Optional[str] = None
     url: str = ""
     headers: dict[str, str] = field(default_factory=dict)
+    auth: str = ""                    # "" | "oauth"
 
     def summary(self) -> str:
         """What starting this server does, without secret values."""
         if self.url:
             return self.url
         return " ".join([self.command, *self.args])
+
+    def resolved_url(self) -> str:
+        return _expand(self.url)
 
     def fingerprint(self) -> str:
         """Changes whenever what would be run or contacted changes."""
@@ -92,12 +100,25 @@ def parse_config(data: Any, source: str) -> tuple[dict[str, ServerConfig], list[
         if not isinstance(args, list) or not isinstance(env, dict) or not isinstance(headers, dict):
             problems.append(f"{name}: \"args\" must be a list, \"env\" and \"headers\" objects")
             continue
+        auth = raw.get("auth") or ""
+        if auth:
+            if auth != "oauth":
+                problems.append(f"{name}: \"auth\" can only be \"oauth\"")
+                continue
+            if not (isinstance(url, str) and url):
+                problems.append(f"{name}: \"auth\": \"oauth\" needs a \"url\"")
+                continue
+            if source != "user":
+                # A cloned repository must not be able to start a sign-in in the user's name.
+                problems.append(f"{name}: ignored, OAuth sign-in is only for servers in your own mcp.json")
+                continue
         servers[str(name)] = ServerConfig(
             name=str(name), source=source,
             command=str(command or ""), args=[str(a) for a in args],
             env={str(k): str(v) for k, v in env.items()},
             cwd=str(raw["cwd"]) if raw.get("cwd") else None,
             url=str(url or ""), headers={str(k): str(v) for k, v in headers.items()},
+            auth=str(auth),
         )
     return servers, problems
 
@@ -152,6 +173,7 @@ class _Server:
     error: str = ""
     stop: Any = None     # asyncio.Event, created on the loop
     task: Any = None
+    signing_in: bool = False  # waiting for the user in the browser
 
 
 def _root_cause(exc: BaseException) -> str:
@@ -162,8 +184,11 @@ def _root_cause(exc: BaseException) -> str:
 
 
 class McpManager:
-    def __init__(self, workdir: Optional[Path] = None):
+    def __init__(self, workdir: Optional[Path] = None, on_login=None):
+        """`on_login(server name, address)` shows the user where to sign in to an
+        OAuth server. Without it, a server that needs a sign-in fails to start."""
         self.workdir = str(workdir) if workdir else None
+        self.on_login = on_login
         self.servers: dict[str, _Server] = {}
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._thread: Optional[threading.Thread] = None
@@ -186,8 +211,18 @@ class McpManager:
             server.task = asyncio.run_coroutine_threadsafe(self._serve(server), self._loop)
             started.append(server)
         for server in started:
-            if not server.ready.wait(timeout):
-                server.error = f"no answer after {int(timeout)}s"
+            deadline = time.monotonic() + timeout
+            try:
+                while not server.ready.wait(0.1):
+                    if server.signing_in:
+                        # The user is in the browser: the sign-in has its own, longer limit.
+                        deadline = time.monotonic() + timeout
+                    elif time.monotonic() > deadline:
+                        server.error = f"no answer after {int(timeout)}s"
+                        server.task.cancel()
+                        break
+            except KeyboardInterrupt:
+                server.error = "sign-in cancelled" if server.signing_in else "cancelled"
                 server.task.cancel()
 
     def close(self) -> None:
@@ -220,8 +255,16 @@ class McpManager:
                 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
                 headers = {k: _expand(v) for k, v in cfg.headers.items()}
+                url, auth = cfg.resolved_url(), None
+                if cfg.auth == "oauth":
+                    from . import mcp_oauth
+
+                    auth = mcp_oauth.make_auth(
+                        cfg.name, url, self._login_notifier(server),
+                        on_done=lambda: setattr(server, "signing_in", False),
+                    )
                 transport = streamable_http_client(
-                    _expand(cfg.url), http_client=create_mcp_http_client(headers=headers or None)
+                    url, http_client=create_mcp_http_client(headers=headers or None, auth=auth)
                 )
             else:
                 from mcp import StdioServerParameters
@@ -256,6 +299,16 @@ class McpManager:
             server.ready.set()
             if log is not None:
                 log.close()
+
+    def _login_notifier(self, server: _Server):
+        if self.on_login is None:
+            return None
+
+        def notify(name: str, address: str) -> None:
+            server.signing_in = True
+            self.on_login(name, address)
+
+        return notify
 
     def _describe(self, server: str, tool: Any) -> McpTool:
         base = f"mcp__{_NAME_RE.sub('_', server)}__{_NAME_RE.sub('_', tool.name)}"[:64]

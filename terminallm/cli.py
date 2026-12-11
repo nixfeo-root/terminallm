@@ -80,6 +80,7 @@ class AppState:
         self.permissions.plan_mode = plan
         self.sub_events: AgentEvents = AgentEvents()
         self.mcp = None
+        self.on_mcp_login = None  # set in interactive mode: shows where to sign in
         self.toolbox = ToolBox(
             self.workdir, permissions, int(self.cfg.get("shell_timeout") or 120), skills=self.skills
         )
@@ -158,7 +159,7 @@ class AppState:
         if not approved:
             return notes
         try:
-            self.mcp = mcp_client.McpManager(self.workdir)
+            self.mcp = mcp_client.McpManager(self.workdir, on_login=self.on_mcp_login)
             self.mcp.start(approved)
         except ImportError:
             self.mcp = None
@@ -185,6 +186,18 @@ class AppState:
             return self.mcp.call(tool, arguments)
 
         return call
+
+    def mcp_logout(self, name: str) -> str:
+        """Forget the sign-in of one of the user's OAuth servers. Returns what to tell the user."""
+        from . import mcp_client, mcp_oauth
+
+        configs, _ = mcp_client.load_server_configs(None)
+        cfg = next((c for c in configs if c.name == name), None)
+        if cfg is None or cfg.auth != "oauth":
+            return f"No server named '{name}' with \"auth\": \"oauth\" in your mcp.json."
+        if not mcp_oauth.sign_out(cfg.resolved_url()):
+            return f"'{name}' was not signed in."
+        return f"Signed out of '{name}'. Restart to sign in again; this session keeps its connection until then."
 
     def close_mcp(self) -> None:
         if self.mcp is not None:
@@ -405,7 +418,13 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
             ui.print_permission_rules(session_only, saved)
 
     elif verb == "/mcp":
-        ui.print_mcp_status(state.mcp.status() if state.mcp else [])
+        if arg.lower() == "logout":
+            if len(parts) > 2:
+                ui.print_info(state.mcp_logout(parts[2].strip()))
+            else:
+                ui.print_error("Usage: /mcp logout <server>")
+        else:
+            ui.print_mcp_status(state.mcp.status() if state.mcp else [])
 
     elif verb == "/hooks":
         ui.print_hooks(state.hooks, str(hooks.hooks_file()))
@@ -559,6 +578,7 @@ def run_interactive(saved_cfg: dict, overrides: dict, resume: bool, plan: bool =
     state.toolbox.on_todos = ui.print_todos
     state.sub_events = ui.SubagentEvents()
     events = ui.TerminalEvents()
+    state.on_mcp_login = ui.print_mcp_login
 
     ui.print_banner()
     for note in state.start_mcp():

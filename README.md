@@ -119,15 +119,28 @@ For broad exploration ("find every place that calls this API"), the model can ha
 {
   "mcpServers": {
     "files":  { "command": "npx", "args": ["-y", "some-mcp-server"], "env": { "API_KEY": "${MY_API_KEY}" } },
-    "remote": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${MY_TOKEN}" } }
+    "remote": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${MY_TOKEN}" } },
+    "signin": { "url": "https://example.com/mcp", "auth": "oauth" }
   }
 }
 ```
 
-- `command` starts a local server (stdio); `url` connects to a remote one (Streamable HTTP, with optional static headers; interactive OAuth sign-in is not supported yet).
+- `command` starts a local server (stdio); `url` connects to a remote one (Streamable HTTP), with optional static headers or an OAuth sign-in (below).
 - `${NAME}` is replaced from your environment, so secrets stay out of the file.
 - `/mcp` shows each server, its tools, or why it failed to start. A local server's error output goes to `~/.terminallm/logs/mcp-<name>.log`.
 - A project can propose servers in `.mcp.json` at its root. Because that file can make your machine run any command, each server in it is shown to you and started only if you approve; if its command later changes, you are asked again.
+
+#### Signing in to a remote server (OAuth)
+
+Add `"auth": "oauth"` to a remote server in your own `mcp.json` when it expects you to sign in instead of sending a fixed token.
+
+- At the first interactive start, TerminaLLM shows an address, opens it in your browser if it can, and waits up to five minutes for you to sign in there. The browser comes back to a local address (`127.0.0.1`) that only listens during that wait. Ctrl+C skips that server.
+- The tokens are kept in `~/.terminallm/mcp-tokens.json`, readable by you only (on macOS and Linux; on Windows the file relies on your user folder's protection). They are never shown or logged, and are sent only to the server address they were issued for. Later starts reuse them and renew them without asking.
+- `terminallm --print` never opens a sign-in: it uses the tokens already there, and otherwise reports the server as not started. Sign in once interactively first.
+- `/mcp logout <name>` forgets a server's tokens.
+- Only your own `mcp.json` can ask for a sign-in. A server with `"auth": "oauth"` in a project's `.mcp.json` is ignored.
+
+This has been checked against a test server only, not yet against a public service; reports are welcome.
 
 ### Hooks
 
@@ -236,7 +249,7 @@ The conversation is summarised automatically when it grows past `compact_thresho
 | `/plan`, `/plan off` | Plan mode on or off |
 | `/todos` | Show the model's task list |
 | `/permissions`, `/permissions clear` | Show or remove "always allow" rules |
-| `/mcp` | Show MCP servers and their tools |
+| `/mcp`, `/mcp logout <name>` | Show MCP servers and their tools; forget an OAuth sign-in |
 | `/hooks` | Show your hooks |
 | `/clear` | Clear screen and conversation |
 | `/exit` | Quit (also Ctrl+D). Ctrl+C interrupts a response. |
@@ -246,6 +259,7 @@ The conversation is summarised automatically when it grows past `compact_thresho
 - Within a session, the full conversation including tool calls and results stays in context.
 - When a session ends, the model writes a short summary. Summaries are kept **per working directory** and added to the system prompt of later sessions in the same folder.
 - For `terminallm --continue`, the last conversation of each working directory is kept in full, **including tool results** (file contents, command output), in `~/.terminallm/memory/resume/` with owner-only permissions. It is replaced at each turn and deleted by `/clear`.
+- OAuth tokens of remote MCP servers you signed in to are in `~/.terminallm/mcp-tokens.json`, owner-only; `/mcp logout <name>` removes them.
 - Everything is stored locally in `~/.terminallm/` (override with `TERMINALLM_HOME`). Session history keeps the text of the conversation, not tool results. Conversation content is sent to Amazon Bedrock in your AWS account, and nowhere else.
 - Turn all of this off with `"memory_enabled": false` in `~/.terminallm/config.json`.
 
@@ -273,6 +287,7 @@ terminallm/
 ├── tools.py     # file, shell, web, task-list and sub-agent tools; permissions
 ├── web.py       # safe page fetching for web_fetch
 ├── mcp_client.py  # MCP servers: configuration, connection, tool calls
+├── mcp_oauth.py   # OAuth sign-in for remote MCP servers, token file
 ├── hooks.py     # your hooks: commands run before and after tool calls
 ├── memory.py    # per-project sessions and summaries
 ├── skills.py    # SKILL.md discovery, project instructions, system prompt
