@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import webbrowser
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -67,6 +68,7 @@ HELP_TEXT = """
   /todos              Show the model's task list
   /permissions        Show "always allow" rules; /permissions clear removes them
   /mcp                Show connected MCP servers and their tools
+  /mcp logout <name>  Forget the sign-in of an OAuth MCP server
   /hooks              Show your hooks (commands run before and after tool calls)
 
 [bold white]Prompt[/bold white]
@@ -385,6 +387,21 @@ def print_mcp_status(status: list[tuple[str, str, str, list[str]]]) -> None:
             console.print(f"  [green]✓ {escape(name)}[/green] [dim]({source}, {len(tools)} tools)[/dim]")
             if tools:
                 console.print(f"    [dim]{escape(', '.join(tools))}[/dim]")
+
+
+def print_mcp_login(name: str, address: str) -> None:
+    """Called from the MCP thread while start-up waits: where to sign in."""
+    console.print(f"[yellow]MCP server '{escape(name)}' needs you to sign in.[/yellow] Open this address:")
+    # Printed bare and unwrapped so it can be copied whole.
+    console.print(address, markup=False, highlight=False, soft_wrap=True)
+    try:
+        opened = webbrowser.open(address)
+    except Exception:  # noqa: BLE001 - no browser is not a failure
+        opened = False
+    console.print(
+        f"[dim]{'It was opened in your browser. ' if opened else ''}"
+        "Waiting for you to finish there (Ctrl+C to skip this server)...[/dim]"
+    )
 
 
 def print_hooks(hooks: list, path: str) -> None:
