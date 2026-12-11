@@ -51,6 +51,30 @@ Your identity needs permission to invoke the model, and model access must be ena
 
 Narrow `Resource` to the models you use. `/models` additionally needs `bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles`; everything else works without them.
 
+### In scripts
+
+With `--print`, the answer goes to stdout and tool activity to stderr; the exit code is 0 when the answer is complete. Add `--json` to get one JSON object on stdout instead, written at the end:
+
+```bash
+terminallm -p "Which file defines the CLI arguments?" --json | jq -r .result
+```
+
+```json
+{
+  "ok": true,
+  "result": "The arguments are defined in terminallm/cli.py.",
+  "error": null,
+  "model": "us.amazon.ergo-1.0",
+  "stop_reason": "end_turn",
+  "model_calls": 2,
+  "usage": {"input_tokens": 3250, "output_tokens": 64, "cache_read_tokens": 0, "cache_write_tokens": 0},
+  "cost_usd": null,
+  "tools": [{"name": "search_files", "error": false}]
+}
+```
+
+`ok` is false, with the reason in `error`, when the request failed or stopped at `max_turns`; the exit code is then 1. `cost_usd` is filled when you set a price for the model (see Costs). `tools` lists the tool calls in order; those of a sub-agent are not included.
+
 ### Checking your set-up
 
 ```bash
@@ -75,6 +99,7 @@ terminallm -p "Fix the failing test" --yes             # also allow edits and co
 | `-p, --print PROMPT` | Run one prompt non-interactively and exit. File changes and shell commands are refused unless `--yes` is given. |
 | `-c, --continue` | Continue the last conversation held in this folder. |
 | `--yes` | With `--print`: allow file changes and shell commands without asking. |
+| `--json` | With `--print`: write one JSON object on stdout instead of text (below). |
 | `--model`, `--profile`, `--region` | Override the saved setting for this run. |
 | `--no-tools` | Plain chat, no file or shell tools. |
 | `--plan` | Start in plan mode (see below). |
