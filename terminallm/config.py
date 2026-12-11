@@ -26,6 +26,9 @@ DEFAULT_CONFIG: dict = {
     "memory_enabled": True,
     "streaming": True,
     "current_skill": None,
+    # Your prices, to see costs: model ID -> US dollars per million tokens,
+    # {"input": ..., "output": ..., "cache_read": ..., "cache_write": ...}
+    "prices": {},
 }
 
 

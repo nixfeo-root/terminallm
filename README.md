@@ -257,7 +257,7 @@ The conversation is summarised automatically when it grows past `compact_thresho
 | `/paste` | Multi-line input (finish with `@@`) |
 | `/memory`, `/memory clear [all]` | Show or clear project memory |
 | `/history` | Recent sessions in this project |
-| `/usage` | Token usage for the session |
+| `/usage` | Token usage for the session, and its estimated cost when you set prices |
 | `/config`, `/setup` | Show settings; set AWS profile, region and model |
 | `/model <id>`, `/tokens <n>` | Change model or max output tokens |
 | `/plan`, `/plan off` | Plan mode on or off |
@@ -292,6 +292,21 @@ The conversation is summarised automatically when it grows past `compact_thresho
 | `compact_threshold` | 100000 | Context size that triggers auto-compaction; 0 = never |
 | `prompt_caching` | false | Add explicit cache points, for models that support them. A model that refuses them gets the request again without them, and the option is turned off for the session with a warning. Some models cache automatically without it |
 | `tools_enabled`, `memory_enabled`, `streaming` | true | Feature switches |
+| `prices` | none | Your prices per model, to see costs (below) |
+
+### Costs
+
+TerminaLLM carries no price list: Bedrock prices change and differ by region and by contract. Write the ones that apply to you in `config.json`, in US dollars per million tokens, under the model ID you use:
+
+```json
+"prices": {
+  "us.amazon.ergo-1.0": { "input": 3.00, "output": 15.00, "cache_read": 0.30, "cache_write": 3.75 }
+}
+```
+
+The figures above are placeholders, not real prices. `input` and `output` are required; without `cache_read` or `cache_write`, cached tokens count at the input price, which can only overestimate. Restart after editing the file.
+
+With a price set, the line after each answer ends with `about $0.04`, and `/usage` gives the estimate for the session, following the model used for each call. Without one, only tokens are shown: a cost is never guessed. It is an estimate: the summary written when you quit is not counted, and your AWS bill is the reference.
 
 ## Project layout
 
@@ -305,6 +320,7 @@ terminallm/
 ├── mcp_client.py  # MCP servers: configuration, connection, tool calls
 ├── mcp_oauth.py   # OAuth sign-in for remote MCP servers, token file
 ├── doctor.py    # terminallm doctor: set-up checks
+├── pricing.py   # cost estimates from your own prices
 ├── hooks.py     # your hooks: commands run before and after tool calls
 ├── memory.py    # per-project sessions and summaries
 ├── skills.py    # SKILL.md discovery, project instructions, system prompt

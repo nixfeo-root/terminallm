@@ -30,6 +30,7 @@ The virtual environment holds absolute paths: recreate it if the folder is moved
 | `terminallm/mcp_client.py` | MCP configuration and the background event loop |
 | `terminallm/mcp_oauth.py` | OAuth sign-in for remote MCP servers: token file, local callback |
 | `terminallm/doctor.py` | `terminallm doctor`: set-up checks, each with what to do when it fails |
+| `terminallm/pricing.py` | Cost estimates from the user's own prices (`prices` in the settings); no built-in price list |
 | `terminallm/hooks.py` | The user's hooks: `hooks.json`, commands run around tool calls |
 | `terminallm/skills.py` | SKILL.md discovery, custom commands, instruction files, system prompt |
 | `terminallm/memory.py` | Per-project sessions, summaries, resume file |
