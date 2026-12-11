@@ -5,8 +5,8 @@ Thanks for your interest.
 ## Development setup
 
 ```bash
-git clone https://github.com/nixfeo-root/terminalllm
-cd terminalllm
+git clone https://github.com/nixfeo-root/terminallm
+cd terminallm
 python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
