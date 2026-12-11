@@ -28,6 +28,7 @@ from rich.table import Table
 
 from .agent import AgentEvents
 from .config import config_dir, ensure_dirs
+from .pricing import format_cost
 from .tools import ApprovalRequest
 
 console = Console()
@@ -133,13 +134,29 @@ def print_info(msg: str) -> None:
     console.print(f"[bold cyan]·[/bold cyan] {escape(str(msg))}")
 
 
-def print_usage(usage: dict, prefix: str = "") -> None:
+def print_usage(usage: dict, prefix: str = "", cost: Optional[float] = None) -> None:
+    """`cost` is an estimate in US dollars from the user's own prices; None = no price known."""
     cached = usage.get("cacheReadInputTokens", 0)
     total_in = usage.get("inputTokens", 0) + cached + usage.get("cacheWriteInputTokens", 0)
     cache_note = f" ({cached:,} cached)" if cached else ""
+    cost_note = f" · about {format_cost(cost)}" if cost is not None else ""
     console.print(
-        f"[dim]{prefix}{total_in:,} tokens in{cache_note} · {usage.get('outputTokens', 0):,} out[/dim]"
+        f"[dim]{prefix}{total_in:,} tokens in{cache_note} · {usage.get('outputTokens', 0):,} out{cost_note}[/dim]"
     )
+
+
+def print_cost_notes(unpriced: list[str], problems: list[str], has_cost: bool, path: str) -> None:
+    for problem in problems:
+        print_warning(f"{problem} (in {path}): not used.")
+    if unpriced and has_cost:
+        print_info(f"The cost leaves out {', '.join(unpriced)}: no price set for it.")
+    elif unpriced:
+        console.print(
+            f"[dim]To see costs, add your prices for {escape(', '.join(unpriced))} to {escape(path)}, "
+            "in US dollars per million tokens:\n"
+            f'  "prices": {{"{escape(unpriced[0])}": {{"input": 0.00, "output": 0.00}}}}[/dim]',
+            soft_wrap=True,
+        )
 
 
 def print_panel(text: str, title: str) -> None:
@@ -221,9 +238,12 @@ def print_config_table(cfg: dict) -> None:
         "memory_enabled": "Memory",
         "streaming": "Streaming",
         "current_skill": "Active skill",
+        "prices": "Prices set for",
     }
     for key, label in labels.items():
         val = cfg.get(key)
+        if key == "prices":
+            val = ", ".join(val) if isinstance(val, dict) and val else None
         if val is None:
             shown = "[dim]default[/dim]" if key in ("profile", "region") else "[dim]none[/dim]"
         elif isinstance(val, bool):

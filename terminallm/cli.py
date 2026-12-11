@@ -14,10 +14,10 @@ from botocore.exceptions import BotoCoreError, ClientError
 from rich.console import Console
 from rich.prompt import Prompt
 
-from . import __version__, hooks, memory, ui
+from . import __version__, hooks, memory, pricing, ui
 from .agent import Agent, AgentEvents, TurnResult
 from .bedrock import BedrockClient, describe_error
-from .config import DEFAULT_CONFIG, load_config, save_config
+from .config import DEFAULT_CONFIG, config_file, load_config, save_config
 from .skills import (
     Skill,
     SkillRegistry,
@@ -70,6 +70,7 @@ class AppState:
         self.cfg = {**saved_cfg, **overrides}  # what is in effect for this run
         self.workdir = workdir.resolve()
         self.tools_enabled: bool = bool(self.cfg.get("tools_enabled", True))
+        self.prices, self.price_problems = pricing.parse_prices(self.cfg.get("prices"))
         self.undo_note = ""  # told to the model with the next message, after /undo
         self.memory_enabled: bool = bool(self.cfg.get("memory_enabled", True))
         self.persist_resume = persist_resume and self.memory_enabled
@@ -224,6 +225,10 @@ class AppState:
         finally:
             for key, n in sub.total_usage.items():
                 self.agent.total_usage[key] = self.agent.total_usage.get(key, 0) + n
+            for model, usage in sub.usage_by_model.items():
+                merged = self.agent.usage_by_model.setdefault(model, {})
+                for key, n in usage.items():
+                    merged[key] = merged.get(key, 0) + n
         report = result.text.strip() or "(the sub-agent returned no text)"
         if result.hit_turn_limit:
             report += "\n\n[The sub-agent stopped at its step limit; this report may be incomplete.]"
@@ -358,8 +363,10 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
         compact(state, focus=rest)
 
     elif verb == "/usage":
-        ui.print_usage(state.agent.total_usage, prefix="Session: ")
+        total, unpriced = pricing.session_cost(state.agent.usage_by_model, state.prices)
+        ui.print_usage(state.agent.total_usage, prefix="Session: ", cost=total)
         ui.print_info(f"Current context: about {state.agent.context_tokens:,} tokens")
+        ui.print_cost_notes(unpriced, state.price_problems, total is not None, str(config_file()))
 
     elif verb == "/skill":
         if not arg:
@@ -593,7 +600,8 @@ def run_turn(text: str, state: AppState, events: AgentEvents) -> None:
     ui.console.print(f"[bold cyan]● {state.cfg['model_id']}[/bold cyan]")
     result = send(text, state, events, attachments=images)
     if result is not None:
-        ui.print_usage(result.usage)
+        price = state.prices.get(state.client.model_id)
+        ui.print_usage(result.usage, cost=pricing.cost(result.usage, price) if price else None)
     ui.console.print()
 
 

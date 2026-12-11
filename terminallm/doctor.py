@@ -18,6 +18,7 @@ from . import hooks
 from .bedrock import BedrockClient, describe_error
 from .config import config_file
 from .mcp_client import load_server_configs
+from .pricing import parse_prices
 
 OK, WARN, FAIL, SKIP = "ok", "warn", "fail", "skip"
 PROMPT = [{"role": "user", "content": [{"text": "Reply with the single word OK."}]}]
@@ -116,6 +117,9 @@ def _settings() -> Check:
     if not isinstance(stored, dict):
         return Check(WARN, "Settings", f"{path} is not a JSON object, defaults in use",
                      "Fix the file, or remove it and run /setup.")
+    _, price_problems = parse_prices(stored.get("prices"))
+    if price_problems:
+        return Check(WARN, "Settings", str(path), "\n".join(f"{p}: not used." for p in price_problems))
     return Check(OK, "Settings", str(path))
 
 

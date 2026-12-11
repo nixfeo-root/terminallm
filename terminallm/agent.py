@@ -82,6 +82,7 @@ class Agent:
         self.streaming = streaming
         self.messages: list[dict] = []
         self.total_usage = {"inputTokens": 0, "outputTokens": 0}
+        self.usage_by_model: dict[str, dict] = {}  # the same tokens, per model ID, for costs
         self.context_tokens = 0  # size of the conversation at the last model call
         # Context tokens above which the conversation is compacted between two
         # model calls of the same turn; 0 = never.
@@ -122,6 +123,9 @@ class Agent:
             for target in (self.total_usage, turn_usage):
                 if target is not None and (n or key in target):
                     target[key] = target.get(key, 0) + n
+            if n:
+                per_model = self.usage_by_model.setdefault(getattr(self.client, "model_id", ""), {})
+                per_model[key] = per_model.get(key, 0) + n
 
     def _compact_if_large(self, events: AgentEvents, result: TurnResult) -> bool:
         """Between two model calls of a turn. A failure leaves the conversation as it was."""

@@ -43,6 +43,15 @@ terminallm
 | `AWS_PROFILE=nope terminallm doctor` | "AWS credentials" fails, no model call is tried |
 | `/doctor` inside a session | The same checks, then back to the prompt |
 
+### Costs
+
+| Try | Expect |
+|---|---|
+| No `prices` in `config.json`, one message, then `/usage` | Tokens only, and how to add a price for the model in use |
+| Add `"prices": {"<your model>": {"input": 3, "output": 15}}`, restart, one message | The line under the answer ends with `about $...` |
+| `/usage` | The session line ends with `about $...` |
+| Remove `"output"` from the entry, restart, `/usage`; also `terminallm doctor` | Both name the wrong entry and say it is not used; no cost shown |
+
 ### Changes and approvals
 
 | Try | Expect |
