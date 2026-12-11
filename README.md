@@ -19,7 +19,9 @@ cd terminalllm
 pipx install .          # or: pip install .
 ```
 
-This installs the `terminallm` command and its short form `tllm`.
+No Python 3.11 at hand? [uv](https://docs.astral.sh/uv/) fetches one itself: run `uv tool install .` instead of the `pipx` line.
+
+Either way you get the `terminallm` command and its short form `tllm`.
 
 ```bash
 terminallm --version
