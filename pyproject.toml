@@ -37,8 +37,8 @@ tllm = "terminallm.cli:main"
 
 [project.urls]
 Homepage = "https://terminallm.com"
-Repository = "https://github.com/nixfeo-root/terminalllm"
-Issues = "https://github.com/nixfeo-root/terminalllm/issues"
+Repository = "https://github.com/nixfeo-root/terminallm"
+Issues = "https://github.com/nixfeo-root/terminallm/issues"
 
 [tool.setuptools]
 packages = ["terminallm"]

@@ -14,8 +14,8 @@ The default model is `us.amazon.ergo-1.0`. Any Bedrock model that supports the C
 Requires Python 3.11+. Developed on macOS; the test suite also runs on Linux and Windows. On Windows, shell commands go through `cmd.exe`, and interactive use has not been checked by hand yet.
 
 ```bash
-git clone https://github.com/nixfeo-root/terminalllm
-cd terminalllm
+git clone https://github.com/nixfeo-root/terminallm
+cd terminallm
 pipx install .          # or: pip install .
 ```
 
