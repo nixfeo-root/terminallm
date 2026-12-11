@@ -39,7 +39,7 @@ def set_console(new_console: Console) -> None:
     console = new_console
 
 
-PT_STYLE = Style.from_dict({"prompt": "ansicyan bold"})
+PT_STYLE = Style.from_dict({"prompt": "ansicyan bold", "bottom-toolbar": "noreverse ansibrightblack"})
 
 BANNER = """
 [bold cyan]  ▌ Termina[/bold cyan][bold white]LLM[/bold white]
@@ -617,6 +617,32 @@ def get_prompt_text(skill_name: Optional[str] = None, plan_mode: bool = False) -
     if skill_name:
         tags += f" [{skill_name}]"
     return HTML(f"<prompt>terminallm</prompt>{tags} <ansiyellow>›</ansiyellow> ")
+
+
+def status_bar_text(
+    model: str,
+    context_tokens: int,
+    compact_threshold: int = 0,
+    cost: Optional[float] = None,
+    plan_mode: bool = False,
+    tools_enabled: bool = True,
+) -> str:
+    """The line under the prompt: where you are, at a glance."""
+    parts = [model]
+    if context_tokens and compact_threshold:
+        share = min(999, round(100 * context_tokens / compact_threshold))
+        parts.append(f"context {context_tokens:,} tokens ({share}% of auto-compact)")
+    elif context_tokens:
+        parts.append(f"context {context_tokens:,} tokens")
+    else:
+        parts.append("new conversation")
+    if cost is not None:
+        parts.append(f"about {format_cost(cost)}")
+    if plan_mode:
+        parts.append("plan mode")
+    if not tools_enabled:
+        parts.append("tools off")
+    return " " + " · ".join(parts)
 
 
 def read_multiline_input(session: PromptSession) -> str:

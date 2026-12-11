@@ -592,6 +592,15 @@ def make_completer(state: AppState) -> ui.InputCompleter:
     return ui.InputCompleter(commands, state.skills.names, files)
 
 
+def status_bar(state: AppState) -> str:
+    cost, _ = pricing.session_cost(state.agent.usage_by_model, state.prices)
+    return ui.status_bar_text(
+        state.client.model_id, state.agent.context_tokens,
+        int(state.cfg.get("compact_threshold") or 0), cost,
+        state.permissions.plan_mode, state.tools_enabled,
+    )
+
+
 def run_turn(text: str, state: AppState, events: AgentEvents) -> None:
     ui.console.print()
     text, attached, images = state.toolbox.expand_mentions(text)
@@ -642,7 +651,8 @@ def run_interactive(saved_cfg: dict, overrides: dict, resume: bool, plan: bool =
         while True:
             try:
                 user_input = prompt_session.prompt(
-                    ui.get_prompt_text(state.skill_name, state.permissions.plan_mode)
+                    ui.get_prompt_text(state.skill_name, state.permissions.plan_mode),
+                    bottom_toolbar=lambda: status_bar(state),
                 )
             except KeyboardInterrupt:
                 ui.print_warning("Ctrl+C: type /exit (or Ctrl+D) to quit.")

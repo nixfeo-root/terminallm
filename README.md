@@ -190,6 +190,10 @@ for banned in ("rm -rf", "git push"):
         sys.exit(1)
 ```
 
+### Status line
+
+Under the prompt, one line shows where you are: the model, the size of the conversation and how close it is to automatic compaction, the estimated cost of the session when you set prices, and `plan mode` or `tools off` when they apply. It is there while you type and is updated after each answer.
+
 ### Writing a message
 
 - `@path/to/file` attaches that file to your message. Tab completes paths.
