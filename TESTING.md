@@ -43,6 +43,14 @@ terminallm
 | `AWS_PROFILE=nope terminallm doctor` | "AWS credentials" fails, no model call is tried |
 | `/doctor` inside a session | The same checks, then back to the prompt |
 
+### Status line
+
+| Try | Expect |
+|---|---|
+| Start, look under the prompt | A discreet line: the model, then "new conversation" |
+| Send one message | The line now gives the context size and its share of the auto-compact threshold (and the cost, with prices set) |
+| `/plan`, then `/tools off` | "plan mode" and "tools off" appear on the line; `/model <id>` changes the model shown |
+
 ### Costs
 
 | Try | Expect |

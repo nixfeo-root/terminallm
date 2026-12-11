@@ -97,3 +97,25 @@ def test_file_list_for_completion_skips_ignored_dirs(tmp_path):
     (tmp_path / "node_modules").mkdir()
     (tmp_path / "node_modules" / "x.js").write_text("")
     assert ToolBox(tmp_path, Permissions(mode="deny")).list_files() == ["a.py"]
+
+
+def test_status_bar_text_says_where_you_are():
+    assert ui.status_bar_text("m.id", 0) == " m.id · new conversation"
+    assert ui.status_bar_text("m.id", 25_000, 100_000) == " m.id · context 25,000 tokens (25% of auto-compact)"
+    assert ui.status_bar_text("m.id", 1_234, 0) == " m.id · context 1,234 tokens"
+    full = ui.status_bar_text("m.id", 50_000, 100_000, cost=0.5, plan_mode=True, tools_enabled=False)
+    assert full == " m.id · context 50,000 tokens (50% of auto-compact) · about $0.50 · plan mode · tools off"
+
+
+def test_status_bar_follows_the_session_state(make_client, tmp_path):
+    usage = {"inputTokens": 1_000_000, "outputTokens": 0}
+    client, _ = make_client([([{"text": "hi"}], "end_turn", usage)])
+    cfg = dict(DEFAULT_CONFIG, model_id="test.model", memory_enabled=False, compact_threshold=0,
+               prices={"test.model": {"input": 2, "output": 2}})
+    state = AppState(cfg, {}, tmp_path, Permissions(mode="deny"))
+    state.client = state.agent.client = client
+
+    assert cli.status_bar(state) == " test.model · new conversation"
+    cli.send("hello", state, cli.PrintEvents())
+    cli.handle_command("/plan", state, cli.PrintEvents())
+    assert cli.status_bar(state) == " test.model · context 1,000,000 tokens · about $2.00 · plan mode"
