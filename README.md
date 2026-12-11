@@ -105,6 +105,10 @@ Each approval prompt offers four answers:
 
 Rules saved with `p` live in `~/.terminallm/permissions.json`, keyed by folder, never inside the project, so a repository you clone cannot grant itself anything. They also apply to `--print` runs in that folder.
 
+### Undoing changes
+
+`/undo` puts back every file the model changed in the last turn: edited files get their previous content, files it created are removed. Type it again to go one turn further back (up to 20 turns of the current session). A file that changed again since, by you or by a command, is left alone. Only the file tools are covered: what a shell command or an MCP tool did is not undone. The model is told about the undo with your next message.
+
 ### Plan mode
 
 `/plan` (or `terminallm --plan`) lets the model read, search and run the commands you approve, but refuses every file change. It investigates and proposes a plan; `/plan off` lets it carry the plan out. The prompt shows `[plan]` while it is on.
@@ -250,6 +254,7 @@ The conversation is summarised automatically when it grows past `compact_thresho
 | `/model <id>`, `/tokens <n>` | Change model or max output tokens |
 | `/plan`, `/plan off` | Plan mode on or off |
 | `/todos` | Show the model's task list |
+| `/undo` | Put back the files changed in the last turn |
 | `/permissions`, `/permissions clear` | Show or remove "always allow" rules |
 | `/mcp`, `/mcp logout <name>` | Show MCP servers and their tools; forget an OAuth sign-in |
 | `/hooks` | Show your hooks |

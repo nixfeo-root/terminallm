@@ -66,6 +66,7 @@ HELP_TEXT = """
   /tools on|off       Enable or disable file and shell tools
   /plan, /plan off    Plan mode: the model explores and proposes, files stay untouched
   /todos              Show the model's task list
+  /undo               Put back the files changed in the last turn (again to go further back)
   /permissions        Show "always allow" rules; /permissions clear removes them
   /mcp                Show connected MCP servers and their tools
   /mcp logout <name>  Forget the sign-in of an OAuth MCP server
@@ -413,6 +414,23 @@ def print_mcp_login(name: str, address: str) -> None:
     )
 
 
+def print_undo(outcomes: list[tuple[str, str]]) -> None:
+    if not outcomes:
+        print_info("Nothing to undo: no file change made by the model in this session is left to put back.")
+        return
+    styles = {"restored": "green", "removed": "green", "skipped": "yellow"}
+    labels = {
+        "restored": "restored",
+        "removed": "removed (it was created in that turn)",
+        "skipped": "left alone: it changed again since",
+    }
+    for name, outcome in outcomes:
+        console.print(
+            f"  [{styles.get(outcome, 'red')}]{escape(labels.get(outcome, outcome))}[/]  {escape(name)}"
+        )
+    console.print("[dim]Shell commands and MCP tools are not undone. /undo again goes one turn further back.[/dim]")
+
+
 def print_hooks(hooks: list, path: str) -> None:
     if not hooks:
         print_info(f"No hook. Declare yours in {path}, then restart.")
@@ -487,6 +505,7 @@ BUILTIN_COMMANDS = {
     "/tokens": "Change max output tokens",
     "/plan": "Plan mode: look and plan, change nothing",
     "/todos": "Show the task list",
+    "/undo": "Put back the files changed in the last turn",
     "/permissions": "Show or clear \"always allow\" rules",
     "/mcp": "Show MCP servers and their tools",
     "/hooks": "Show your hooks",
