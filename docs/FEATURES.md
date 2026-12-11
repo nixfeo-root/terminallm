@@ -1,0 +1,139 @@
+# TerminaLLM: what it does
+
+A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.13.0** (11 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
+
+## In one paragraph
+
+TerminaLLM is a command-line agent for Amazon Bedrock. A developer starts `terminallm` (or `tllm`) in a project folder and works with a model that can read, search and edit the files there, run commands, read web pages and use external tools, asking for approval before anything that changes something. It runs on the developer's machine, with their own AWS account: conversations go to Amazon Bedrock in that account and nowhere else.
+
+## Facts to get right
+
+| Topic | The fact |
+|---|---|
+| Status | Alpha. Interfaces and file formats may still change. |
+| Licence | MIT, copyright Nixfeo. |
+| Language and requirements | Python 3.11 or later. |
+| Installation today | From the source repository, with `pipx install .` or `uv tool install .`. **Not on PyPI yet**: do not write `pip install terminallm` until the release is announced. |
+| Platforms | Developed and used on macOS. The automated tests also pass on Linux and Windows. Interactive use on Windows has not been tried by hand. |
+| Models | Built on Bedrock's Converse API, so it is not tied to one model. Default: `us.amazon.ergo-1.0`. **Only this model has been used for real so far.** File and shell work needs a model that supports tool use. |
+| AWS access | Uses the standard AWS credential chain (SSO, profiles, environment variables, roles, Bedrock API key). TerminaLLM never asks for, reads or stores AWS keys. |
+| Where data goes | To Amazon Bedrock in the user's own AWS account. Settings, memory and history are files on the user's machine, under `~/.terminallm`. No TerminaLLM server, no telemetry. |
+
+## What it can do
+
+### Work in a project
+
+| Capability | What the user gets |
+|---|---|
+| Read, list and search files | The model explores the project by itself. Searches skip `.git`, `node_modules`, virtual environments and whatever `.gitignore` excludes. |
+| Edit and create files | Every change is shown as a diff first and needs approval. |
+| Run shell commands | Tests, builds, git: each command is shown and approved before it runs. |
+| Read web pages | Public pages only, approved per site. Local and private network addresses are refused. |
+| Task list | For work with several steps, the model keeps a visible list of what is done and what is left. |
+| Sub-agents | A broad search ("find every place that calls this API") can be handed to a separate conversation that returns one report, which keeps the main conversation small. |
+| Attach files and images | `@path` in a message attaches a file; images work with models that accept them (the default model does not). |
+
+File tools cannot leave the folder where TerminaLLM was started.
+
+### Stay in control
+
+| Capability | What the user gets |
+|---|---|
+| Approvals | Four answers to each request: yes once, no, always for this session, always for this project. Rules are listed and removed with `/permissions`. |
+| Plan mode | `/plan`: the model investigates and proposes a plan, and cannot change any file until the user turns plan mode off. |
+| Undo | `/undo` puts back the files the model changed in the last turn, and again to go further back (20 turns of the session). |
+| Hooks | The user's own commands run before or after tool calls: a guard that refuses `rm -rf` or `git push` whatever the model says, a linter after each edit, a log. A guard that fails blocks the call; it is never skipped silently. |
+| A project cannot grant itself rights | Saved approvals and hooks live in the user's own folder, never in the repository. A cloned repository cannot pre-approve commands, bring hooks, or ask for a sign-in. Servers it proposes are shown and need approval. |
+
+### Extend it
+
+| Capability | What the user gets |
+|---|---|
+| MCP servers | Tools from the Model Context Protocol ecosystem (databases, issue trackers, browsers and so on), local or remote. |
+| OAuth sign-in for remote MCP servers | Sign in once in the browser; tokens are kept in an owner-only file, renewed without asking, removed with `/mcp logout`. |
+| Skills | A folder with a `SKILL.md`: instructions the model loads when a task matches. Six are built in (`code`, `review`, `explain`, `shell`, `architect`, `debug`); teams add theirs per project, users per machine. |
+| Custom commands | A reusable prompt saved as a file becomes `/<name>`, with arguments. |
+| Project instructions | `TERMINALLM.md` (or `AGENTS.md`) at the root of a project: conventions and rules sent with every request. |
+
+### Long sessions and memory
+
+| Capability | What the user gets |
+|---|---|
+| Automatic compaction | A conversation that grows too large is summarised automatically, including in the middle of a long task, which then continues. |
+| Continue later | `terminallm --continue` picks up the last conversation held in the folder. |
+| Project memory | A short summary of each session is kept per folder and given to later sessions there. It can be shown, cleared, or turned off entirely. |
+
+### Know what it costs and where you are
+
+| Capability | What the user gets |
+|---|---|
+| Token usage | Shown after each answer and for the session with `/usage`. |
+| Cost estimate | With the user's own prices per model in the settings, each answer and `/usage` show an estimate in US dollars. TerminaLLM ships no price list and never guesses a cost. |
+| Status line | Under the prompt: model, conversation size, estimated session cost, plan mode. |
+
+### Get started and automate
+
+| Capability | What the user gets |
+|---|---|
+| `terminallm doctor` | Eight checks (settings, hooks, MCP declarations, AWS credentials, model answer, streaming, tool support, model listing), each with what to do when it fails. |
+| Clear Bedrock errors | Access denied, unknown model, throttling, expired credentials: each is translated into a sentence that says what to do. |
+| Switch model | `/model <id>` during a session, `--model` for one run, `/models` to list what the account can see. |
+| Scripts and CI | `terminallm -p "..."` runs one prompt and exits; changes are refused unless `--yes` is given. `--json` returns one JSON object with the answer, usage, estimated cost and the tools called. |
+
+## How far each claim has been checked
+
+"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (176 tests, run on Linux and Windows with Python 3.11 and 3.12 at every change).
+
+| Area | Automated | Live | Not checked yet |
+|---|---|---|---|
+| File tools, shell, approvals, plan mode | yes | yes | |
+| Undo | yes | yes | |
+| Hooks | yes | yes | |
+| Sub-agents, task list, skills, custom commands | yes | yes | |
+| Compaction, `--continue`, memory | yes | yes | |
+| `doctor` | yes | yes (all green, unknown model, unknown profile) | streaming refused, tools refused |
+| Cost estimate | yes | yes, with placeholder prices | real prices |
+| Status line | yes | yes, in a simulated terminal | its look in real terminal applications |
+| `--print`, `--json` | yes | yes | |
+| MCP servers, local (stdio) | yes | yes | |
+| MCP servers, remote with OAuth | yes | yes, against a local test server | a public service, a real browser |
+| Web page reading | yes | yes | |
+| Image input | yes | | no vision model was available |
+| `/models` listing | yes | | the test account may not list models |
+| Explicit prompt caching option | yes (including the fallback) | fallback only | a model that accepts it |
+| Models other than the default | | | every other Bedrock model |
+| Windows, interactive | tests only | | by hand |
+| Linux, interactive | tests only | | by hand |
+
+## What not to claim
+
+- **Not "secure" or "sandboxed" without the caveat.** Shell commands run in a real shell with the user's rights; the protection is that each one is shown and approved, plus the user's own guard hooks. `--yes` removes the approval step.
+- **Not "works with every Bedrock model" as a tested fact.** It is designed to be model-agnostic and uses nothing specific to one model, but only the default model has been run for real.
+- **Not "Windows supported" without nuance.** The test suite passes there; nobody has used it interactively on Windows yet.
+- **No `pip install terminallm`** before the PyPI release.
+- **No Bedrock Guardrails support.** Considered, not built.
+- **Undo is not a time machine.** It covers files changed through the file tools during the current session, not what a shell command or an MCP tool did.
+- **The cost is an estimate** from prices the user types in; the AWS bill is the reference.
+- **The status line is shown while typing**, not while the model is answering.
+- **No "first", "only", user numbers or testimonials**: none of that has been measured.
+
+## Words for the main ideas
+
+These are accurate and can be reused as they are.
+
+- An agent CLI for Amazon Bedrock: your terminal, your project folder, your AWS account.
+- It asks before it changes anything, and `/undo` puts files back.
+- Your conversations go to Bedrock in your own account, and nowhere else.
+- A repository you clone cannot grant itself anything.
+- Your own guard commands have the last word, even over `--yes`.
+- No price list inside: you see costs from the prices you actually pay.
+- `terminallm doctor` tells you what is wrong with your AWS set-up and what to do about it.
+
+## Where to look for more
+
+| Need | Document |
+|---|---|
+| Exact commands, options and settings | `README.md` |
+| The manual test checklist | `TESTING.md` |
+| Reporting a security problem | `SECURITY.md` |
+| How the code is organised and its rules | `AGENTS.md` |
