@@ -13,7 +13,8 @@ TerminaLLM is a command-line agent for Amazon Bedrock. A developer starts `termi
 | Status | Alpha. Interfaces and file formats may still change. |
 | Licence | MIT, copyright Nixfeo. |
 | Language and requirements | Python 3.11 or later. |
-| Installation today | From the source repository, with `pipx install .` or `uv tool install .`. **Not on PyPI yet**: do not write `pip install terminallm` until the release is announced. |
+| Installation | From PyPI, starting with version 0.13.0: `pipx install terminallm`, `uv tool install terminallm` or `pip install terminallm`. Announce it only once the release is actually out on pypi.org. |
+| Source code | Public on GitHub: `nixfeo-root/terminallm`. |
 | Platforms | Developed and used on macOS. The automated tests also pass on Linux and Windows. Interactive use on Windows has not been tried by hand. |
 | Models | Built on Bedrock's Converse API, so it is not tied to one model. Default: `us.amazon.ergo-1.0`. **Only this model has been used for real so far.** File and shell work needs a model that supports tool use. |
 | AWS access | Uses the standard AWS credential chain (SSO, profiles, environment variables, roles, Bedrock API key). TerminaLLM never asks for, reads or stores AWS keys. |
@@ -110,7 +111,7 @@ File tools cannot leave the folder where TerminaLLM was started.
 - **Not "secure" or "sandboxed" without the caveat.** Shell commands run in a real shell with the user's rights; the protection is that each one is shown and approved, plus the user's own guard hooks. `--yes` removes the approval step.
 - **Not "works with every Bedrock model" as a tested fact.** It is designed to be model-agnostic and uses nothing specific to one model, but only the default model has been run for real.
 - **Not "Windows supported" without nuance.** The test suite passes there; nobody has used it interactively on Windows yet.
-- **No `pip install terminallm`** before the PyPI release.
+- **No `pip install terminallm` before the package is visible on pypi.org.**
 - **No Bedrock Guardrails support.** Considered, not built.
 - **Undo is not a time machine.** It covers files changed through the file tools during the current session, not what a shell command or an MCP tool did.
 - **The cost is an estimate** from prices the user types in; the AWS bill is the reference.
