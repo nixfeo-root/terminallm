@@ -31,6 +31,8 @@ terminallm doctor       # tells you what is missing on the AWS side
 
 If the command is not found, run `uv tool update-shell` and open a new terminal.
 
+Something else goes wrong? [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) lists the messages you can meet, install and AWS side, with what to do for each.
+
 Already have Python 3.11 or later? `pipx install terminallm` or `pip install terminallm` work too. If `pip` answers `Requires-Python >=3.11`, your Python is too old: use the uv way above.
 
 You get the `terminallm` command and its short form `tllm`. To update later: `uv tool upgrade terminallm` (or `pipx upgrade terminallm`). To run from the source code instead, see [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -135,6 +135,7 @@ These are accurate and can be reused as they are.
 | Need | Document |
 |---|---|
 | Exact commands, options and settings | `README.md` |
+| When it does not work: messages and what to do | `docs/TROUBLESHOOTING.md` |
 | The manual test checklist | `TESTING.md` |
 | Reporting a security problem | `SECURITY.md` |
 | How the code is organised and its rules | `AGENTS.md` |
