@@ -295,6 +295,24 @@ def describe_error(exc: BaseException, model_id: str = "", region: str = "") -> 
                 "Your AWS identity is not allowed to list models (bedrock:ListFoundationModels / "
                 "bedrock:ListInferenceProfiles). You can still set one directly with /model <id>."
             )
+        if code == "AccessDeniedException" and "bedrock:CallWithBearerToken" in msg:
+            by_policy = "service control policy" in msg
+            return (
+                f"Access denied: {msg}\n"
+                "The Bedrock API key was recognised, but this identity is not allowed to use API keys "
+                "(bedrock:CallWithBearerToken)"
+                + (", because a service control policy of the AWS organization forbids it" if by_policy else "")
+                + ".\nEither ask the administrator of the AWS account"
+                + (" or organization" if by_policy else "")
+                + " to allow it, or use other AWS credentials: unset AWS_BEARER_TOKEN_BEDROCK, then "
+                "aws sso login, a profile (--profile) or access keys."
+            )
+        if code == "AccessDeniedException" and "service control policy" in msg:
+            return (
+                f"Access denied: {msg}\nA service control policy of the AWS organization forbids this call. "
+                "Changing your own permissions will not help: ask the administrator of the organization, "
+                "or use an account, region or model that the policy allows."
+            )
         if code == "AccessDeniedException":
             return (
                 f"Access denied: {msg}\nCheck that your identity can call "
