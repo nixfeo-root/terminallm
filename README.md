@@ -13,19 +13,29 @@ A one-page overview of everything it does, and how far each part has been checke
 
 ## Install
 
-Requires Python 3.11+. Developed on macOS; the test suite also runs on Linux and Windows. On Windows, shell commands go through `cmd.exe`, and interactive use has not been checked by hand yet.
+The simplest way works on a machine with nothing installed, whatever Python it has (a Mac out of the box has Python 3.9, which is too old). [uv](https://docs.astral.sh/uv/) fetches a suitable Python by itself:
 
 ```bash
-pipx install terminallm          # or: pip install terminallm
+curl -LsSf https://astral.sh/uv/install.sh | sh     # installs uv; skip if you have it
+uv tool install terminallm
 ```
 
-No Python 3.11 at hand? [uv](https://docs.astral.sh/uv/) fetches one itself: run `uv tool install terminallm` instead.
+On Windows, install uv with `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`, then run the same `uv tool install terminallm`.
 
-Either way you get the `terminallm` command and its short form `tllm`. To update later: `pipx upgrade terminallm` (or `uv tool upgrade terminallm`). To run from the source code instead, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Open a new terminal, then check:
 
 ```bash
 terminallm --version
+terminallm doctor       # tells you what is missing on the AWS side
 ```
+
+If the command is not found, run `uv tool update-shell` and open a new terminal.
+
+Already have Python 3.11 or later? `pipx install terminallm` or `pip install terminallm` work too. If `pip` answers `Requires-Python >=3.11`, your Python is too old: use the uv way above.
+
+You get the `terminallm` command and its short form `tllm`. To update later: `uv tool upgrade terminallm` (or `pipx upgrade terminallm`). To run from the source code instead, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Developed on macOS; the test suite also runs on Linux and Windows. On Windows, shell commands go through `cmd.exe`, and interactive use has not been checked by hand yet.
 
 ## AWS access
 
