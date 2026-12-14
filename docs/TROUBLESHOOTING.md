@@ -1,0 +1,79 @@
+# TerminaLLM: when it does not work
+
+A guide for whoever answers "it doesn't work": support, or the user themselves. It covers version 0.13.1.
+
+Almost every first-run problem is one of two things: the install (Python too old, command not found) or the AWS side (no credentials, or credentials that may not call the model). TerminaLLM itself stores no AWS key and has no account system, so there is nothing to reset on our side.
+
+## Always start here
+
+Ask for the output of these two commands, copied as text:
+
+```bash
+terminallm --version
+terminallm doctor
+```
+
+`doctor` checks the settings, the AWS credentials, that the model answers, streaming and tool support, one line each, and says what to do for whatever fails. The line marked `✗` is the problem; the lines marked `-` were skipped because of it.
+
+**Never ask a user for an AWS key, a Bedrock API key or a password, and tell them not to paste one.** `doctor` does not print them. Its output does show an AWS account number and a user name when access is denied; that is not a secret, but the user may prefer to mask it.
+
+## Install problems
+
+| What the user sees | Cause | What to do |
+|---|---|---|
+| `command not found: pipx` | pipx is not installed | Use the uv way below instead |
+| `Requires-Python >=3.11`, or "no matching distribution found for terminallm" | Their Python is too old. A Mac out of the box has Python 3.9 | Use the uv way below: it fetches a suitable Python by itself |
+| `command not found: terminallm` right after a successful install | The folder holding the command is not on the PATH yet | `uv tool update-shell` (or `pipx ensurepath`), then open a new terminal |
+| `command not found: uv` after installing uv | Same thing | Open a new terminal |
+
+The install that works on a machine with nothing on it:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+uv tool install terminallm
+```
+
+Then open a new terminal and run `terminallm doctor`.
+
+To update: `uv tool upgrade terminallm` or `pipx upgrade terminallm`, depending on how it was installed.
+
+## AWS problems
+
+The AWS command-line tool is **not required** by TerminaLLM. It is only the easiest way to put credentials on a machine (`aws configure` for access keys, `aws configure sso` then `aws sso login` for single sign-on).
+
+| `doctor` line that fails | Message contains | Cause | What to do |
+|---|---|---|---|
+| AWS credentials | `No AWS credentials found` | Nothing is configured on this machine | Install the AWS CLI and run `aws configure` (access keys of an IAM user) or `aws configure sso` then `aws sso login`. Or set `AWS_BEARER_TOKEN_BEDROCK` to a Bedrock API key |
+| AWS credentials | `The config profile (...) could not be found` | The profile name in the settings or in `AWS_PROFILE` does not exist | `terminallm --profile <existing name>`, or `/setup` in a session |
+| Model answers | `bedrock:CallWithBearerToken` | The Bedrock API key is recognised, but the account or its AWS organization forbids API keys | Not fixable by the user alone: ask the AWS administrator, or use IAM credentials instead (`unset AWS_BEARER_TOKEN_BEDROCK`, then `aws configure`) |
+| Model answers | `service control policy` | A rule of the AWS organization forbids the call | Changing the user's own permissions will not help: their AWS administrator must allow it |
+| Model answers | `Access denied` (other) | The identity may not invoke this model, or model access is not enabled in this account and region | Their AWS administrator adds `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` for the model, and enables the model in the Bedrock console for that region |
+| Model answers | `is not a valid model ID in region` or `was not found in region` | Wrong model ID, or the model is not offered in that region | `terminallm doctor --model <id> --region <region>` until it passes, then `/setup` to save it |
+| Model answers | `credentials are expired or invalid` | A single sign-on session or temporary keys ran out | `aws sso login`, or renew the keys |
+| Model answers | `Throttled by Bedrock` | The account's request quota is reached | Wait and retry; ask AWS for a higher quota if it is frequent |
+| Streaming (`!`) | answers arrive, but not as a stream | `bedrock:InvokeModelWithResponseStream` is missing | Add that permission, or set `"streaming": false` in `~/.terminallm/config.json` |
+| Tools (`!`) | the model refused a request that offers a tool | The chosen model does not support tool use | Pick another model with `/model <id>`; with this one only chat works (`--no-tools`) |
+| Model list (`-`) | not open to your identity | Listing models is not allowed | Not a problem. Only `/models` needs it |
+
+A case seen for real: a Bedrock API key failed with `bedrock:CallWithBearerToken ... explicit deny in a service control policy`, and the same person's IAM credentials, set with `aws configure`, worked at once. The tool was fine in both cases; the organization simply forbids API keys.
+
+## Problems during a session
+
+| What the user sees | Cause | What to do |
+|---|---|---|
+| `Bedrock rejected the request` in a long conversation | The conversation is larger than the model's context window | `/compact`, or `/clear` to start again. Lower `compact_threshold` in the settings below the model's window |
+| `does not accept images` | The model has no vision | Send the message without the image, or switch model |
+| `Stopped after 50 model calls (max_turns)` | A long task reached the step limit | Send another message to let it continue |
+| `Response cut off at the output limit` | The answer was longer than `max_tokens` | `/tokens <n>` with a larger number |
+| The model says a change or a command was refused | The user answered `n`, plan mode is on, a `--print` run was started without `--yes`, or one of their own hooks blocked it | Expected behaviour. `/plan off`, `/permissions`, `/hooks` show the state |
+| TerminaLLM refuses to start, naming `hooks.json` | Their hooks file is invalid; a guard is never skipped silently | Fix or remove `~/.terminallm/hooks.json` |
+| An MCP server is "not started" | Its command failed, or a sign-in is needed | `/mcp` gives the reason; a local server's errors are in `~/.terminallm/logs/mcp-<name>.log` |
+
+## What to send us when none of this helps
+
+- The output of `terminallm --version` and `terminallm doctor`.
+- The operating system and how TerminaLLM was installed (uv, pipx, pip).
+- The exact message shown, as text, with any key or token removed.
+- What they typed just before.
+
+Issues: https://github.com/nixfeo-root/terminallm/issues. Security problems: see `SECURITY.md`, not a public issue.
