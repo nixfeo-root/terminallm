@@ -1,0 +1,2 @@
+# The source archive carries the whole test suite, helpers included, so it can be run from it.
+recursive-include tests *.py

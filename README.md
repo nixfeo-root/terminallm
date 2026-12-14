@@ -16,14 +16,12 @@ A one-page overview of everything it does, and how far each part has been checke
 Requires Python 3.11+. Developed on macOS; the test suite also runs on Linux and Windows. On Windows, shell commands go through `cmd.exe`, and interactive use has not been checked by hand yet.
 
 ```bash
-git clone https://github.com/nixfeo-root/terminallm
-cd terminallm
-pipx install .          # or: pip install .
+pipx install terminallm          # or: pip install terminallm
 ```
 
-No Python 3.11 at hand? [uv](https://docs.astral.sh/uv/) fetches one itself: run `uv tool install .` instead of the `pipx` line.
+No Python 3.11 at hand? [uv](https://docs.astral.sh/uv/) fetches one itself: run `uv tool install terminallm` instead.
 
-Either way you get the `terminallm` command and its short form `tllm`.
+Either way you get the `terminallm` command and its short form `tllm`. To update later: `pipx upgrade terminallm` (or `uv tool upgrade terminallm`). To run from the source code instead, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```bash
 terminallm --version
