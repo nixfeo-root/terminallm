@@ -136,3 +136,30 @@ def test_doctor_is_a_command_line_word():
     assert cli.parse_args(["doctor"]).command == "doctor"
     assert cli.parse_args([]).command is None
     assert cli.parse_args(["-p", "hello"]).command is None
+
+
+SCP = "with an explicit deny in a service control policy: arn:aws:organizations::1:policy/o-x/p-y"
+
+
+def test_api_key_forbidden_by_the_organization_is_explained_as_such(tmp_path):
+    message = f"User: x is not authorized to perform: bedrock:CallWithBearerToken on resource: * {SCP}"
+    checks, _ = checks_for([aws_error("AccessDeniedException", message)], tmp_path)
+
+    advice = checks["Model answers"].advice
+    assert "not allowed to use API keys" in advice and "service control policy of the AWS organization" in advice
+    assert "unset AWS_BEARER_TOKEN_BEDROCK" in advice
+    assert "model access is enabled" not in advice  # the usual advice would send the user the wrong way
+
+
+def test_api_key_refused_without_an_organization_policy(tmp_path):
+    message = "User: x is not authorized to perform: bedrock:CallWithBearerToken on resource: *"
+    checks, _ = checks_for([aws_error("AccessDeniedException", message)], tmp_path)
+    advice = checks["Model answers"].advice
+    assert "not allowed to use API keys" in advice and "organization" not in advice
+
+
+def test_other_call_forbidden_by_the_organization_points_to_its_administrator(tmp_path):
+    message = f"User: x is not authorized to perform: bedrock:InvokeModel on resource: y {SCP}"
+    checks, _ = checks_for([aws_error("AccessDeniedException", message)], tmp_path)
+    advice = checks["Model answers"].advice
+    assert "administrator of the organization" in advice and "Changing your own permissions will not help" in advice
