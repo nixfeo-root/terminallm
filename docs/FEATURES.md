@@ -1,6 +1,6 @@
 # TerminaLLM: what it does
 
-A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.13.1** (14 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
+A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.13.2** (19 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
 
 ## In one paragraph
 
@@ -16,7 +16,7 @@ TerminaLLM is a command-line agent for Amazon Bedrock. A developer starts `termi
 | Installation | From PyPI since version 0.13.0. The way to show first is `uv tool install terminallm`: it works on a machine without a recent Python (a Mac out of the box has Python 3.9, too old). `pipx install terminallm` and `pip install terminallm` need Python 3.11 or later already there. |
 | Source code | Public on GitHub: `nixfeo-root/terminallm`. |
 | Platforms | Developed and used on macOS. The automated tests also pass on Linux and Windows. Interactive use on Windows has not been tried by hand. |
-| Models | Built on Bedrock's Converse API, so it is not tied to one model. Default: `us.amazon.ergo-1.0`. **Only this model has been used for real so far.** File and shell work needs a model that supports tool use. |
+| Models | Built on Bedrock's Converse API, so it is not tied to one model. Default: `us.amazon.ergo-1.0`. A small agent task (read a file, write a file, run a command) has been run for real on 13 models from 9 providers; see the table of checked models below. File and shell work needs a model that supports tool use. |
 | AWS access | Uses the standard AWS credential chain (SSO, profiles, environment variables, roles, Bedrock API key). TerminaLLM never asks for, reads or stores AWS keys. |
 | Where data goes | To Amazon Bedrock in the user's own AWS account. Settings, memory and history are files on the user's machine, under `~/.terminallm`. No TerminaLLM server, no telemetry. |
 
@@ -83,7 +83,7 @@ File tools cannot leave the folder where TerminaLLM was started.
 
 ## How far each claim has been checked
 
-"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (176 tests, run on Linux and Windows with Python 3.11 and 3.12 at every change).
+"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (180 tests, run on Linux and Windows with Python 3.11 and 3.12 at every change).
 
 | Area | Automated | Live | Not checked yet |
 |---|---|---|---|
@@ -99,17 +99,40 @@ File tools cannot leave the folder where TerminaLLM was started.
 | MCP servers, local (stdio) | yes | yes | |
 | MCP servers, remote with OAuth | yes | yes, against a local test server | a public service, a real browser |
 | Web page reading | yes | yes | |
-| Image input | yes | | no vision model was available |
-| `/models` listing | yes | | the test account may not list models |
-| Explicit prompt caching option | yes (including the fallback) | fallback only | a model that accepts it |
-| Models other than the default | | | every other Bedrock model |
+| Image input | yes | yes: seven models accepted a test image, four named its colour correctly | larger, real-world images |
+| `/models` listing | yes | the listing call, through `doctor` (191 entries) | the `/models` screen itself |
+| Explicit prompt caching option | yes (including the fallback) | fallback only, on four models | a model that accepts it |
+| Models other than the default | | yes, 12 models (table below) | the models this account may not call |
 | Windows, interactive | tests only | | by hand |
 | Linux, interactive | tests only | | by hand |
+
+### Models checked on 19 December 2026
+
+One small task per model, in `us-east-1`: read a file, write the result to another file, run a shell command, report. "Image" is a single test picture (a red square) sent with a question about its colour.
+
+| Model | Agent task | Image |
+|---|---|---|
+| `us.amazon.ergo-1.0` (default) | yes | not accepted by the model |
+| `us.amazon.nova-lite-v1:0` | yes (its answer shows `<thinking>` tags) | correct |
+| `us.amazon.nova-2-lite-v1:0` | yes | accepted, but the model said it could not see it |
+| `zai.glm-5` | yes | not accepted by the model |
+| `zai.glm-4.7-flash` | yes | not tried (text only) |
+| `us.moonshotai.kimi-k3` | yes, after one "service unavailable" from Bedrock | correct |
+| `moonshotai.kimi-k2.5` | yes | correct |
+| `mistral.mistral-large-3-675b-instruct` | yes | accepted, wrong colour |
+| `deepseek.v3.2` | yes | not tried (text only) |
+| `qwen.qwen3-coder-next` | yes | not tried (text only) |
+| `minimax.minimax-m2.5` | yes | not tried (text only) |
+| `nvidia.nemotron-nano-12b-v2` | yes | accepted, answered "orange" |
+| `openai.gpt-oss-120b-1:0` | yes on the second run; the first time it stopped to ask for permission | not tried (text only) |
+| `google.gemma-3-12b-it`, `google.gemma-3-27b-it` | **no**: the model chats but never calls a tool | correct (12b) |
+
+Not checked, because the test account may not call them: Anthropic Claude, OpenAI GPT (other than the open-weight models), xAI Grok, `zai.glm-5.4`, Meta Llama.
 
 ## What not to claim
 
 - **Not "secure" or "sandboxed" without the caveat.** Shell commands run in a real shell with the user's rights; the protection is that each one is shown and approved, plus the user's own guard hooks. `--yes` removes the approval step.
-- **Not "works with every Bedrock model" as a tested fact.** It is designed to be model-agnostic and uses nothing specific to one model, but only the default model has been run for real.
+- **Not "works with every Bedrock model".** It has been run on 13 models from 9 providers (table above), each with one small task, not a long working session. Some models cannot do file and shell work at all (Gemma 3 never calls a tool), and several families have not been tried.
 - **Not "Windows supported" without nuance.** The test suite passes there; nobody has used it interactively on Windows yet.
 - **Do not show `pip install terminallm` alone as the install line.** It fails on a Mac out of the box (Python 3.9). Lead with the uv way.
 - **No Bedrock Guardrails support.** Considered, not built.

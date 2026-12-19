@@ -43,9 +43,16 @@ class ModelResponse:
 
 
 def rejects_cache_point(exc: ClientError) -> bool:
-    """True when Bedrock refused a request because of its cachePoint blocks."""
+    """True when Bedrock refused a request because of its cachePoint blocks.
+
+    Two answers have been seen: a ValidationException that names the cachePoint
+    field, and, for other model families, an AccessDeniedException saying the
+    request "did not allow prompt caching"."""
     err = exc.response.get("Error", {})
-    return err.get("Code") == "ValidationException" and "cachepoint" in err.get("Message", "").lower()
+    code, message = err.get("Code"), err.get("Message", "").lower()
+    if code == "ValidationException":
+        return "cachepoint" in message
+    return code == "AccessDeniedException" and "prompt caching" in message
 
 
 def clean_content(content: list[dict]) -> list[dict]:
