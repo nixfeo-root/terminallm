@@ -16,7 +16,7 @@ from rich.prompt import Prompt
 
 from . import __version__, hooks, memory, pricing, ui
 from .agent import Agent, AgentEvents, TurnResult
-from .bedrock import BedrockClient, describe_error
+from .bedrock import BedrockClient, describe_error, visible_text
 from .config import DEFAULT_CONFIG, config_file, load_config, save_config
 from .skills import (
     Skill,
@@ -713,8 +713,9 @@ class PrintEvents(AgentEvents):
         self._text += chunk
 
     def on_stream_end(self) -> None:
-        if self.show_text and self._text.strip():
-            print(self._text.strip(), flush=True)
+        shown = visible_text(self._text).strip()
+        if self.show_text and shown:
+            print(shown, flush=True)
         self._text = ""
 
     def on_tool_call(self, name: str, tool_input: dict) -> None:
