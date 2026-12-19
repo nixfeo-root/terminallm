@@ -1,6 +1,6 @@
 # TerminaLLM: when it does not work
 
-A guide for whoever answers "it doesn't work": support, or the user themselves. It covers version 0.13.1.
+A guide for whoever answers "it doesn't work": support, or the user themselves. It covers version 0.14.0.
 
 Almost every first-run problem is one of two things: the install (Python too old, command not found) or the AWS side (no credentials, or credentials that may not call the model). TerminaLLM itself stores no AWS key and has no account system, so there is nothing to reset on our side.
 
@@ -53,6 +53,7 @@ The AWS command-line tool is **not required** by TerminaLLM. It is only the easi
 | Model answers | `Throttled by Bedrock` | The account's request quota is reached | Wait and retry; ask AWS for a higher quota if it is frequent |
 | Streaming (`!`) | answers arrive, but not as a stream | `bedrock:InvokeModelWithResponseStream` is missing | Add that permission, or set `"streaming": false` in `~/.terminallm/config.json` |
 | Tools (`!`) | the model refused a request that offers a tool | The chosen model does not support tool use | Pick another model with `/model <id>`; with this one only chat works (`--no-tools`) |
+| Tools (`!`) | the model accepts tools but did not call one when asked | The model takes tool definitions and does not use them (seen with Gemma 3): it describes what it would do instead of doing it | Run `terminallm doctor` again to be sure, then pick another model with `/model <id>` |
 | Model list (`-`) | not open to your identity | Listing models is not allowed | Not a problem. Only `/models` needs it |
 
 A case seen for real: a Bedrock API key failed with `bedrock:CallWithBearerToken ... explicit deny in a service control policy`, and the same person's IAM credentials, set with `aws configure`, worked at once. The tool was fine in both cases; the organization simply forbids API keys.

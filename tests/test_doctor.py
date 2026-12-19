@@ -11,6 +11,7 @@ from terminallm.config import DEFAULT_CONFIG, config_dir
 from .conftest import FakeRuntime
 
 OK_REPLY = ([{"text": "OK"}], "end_turn")
+TOOL_REPLY = ([{"toolUse": {"toolUseId": "t1", "name": "ping", "input": {}}}], "tool_use")
 
 
 def aws_error(code: str, message: str = "nope") -> ClientError:
@@ -45,7 +46,7 @@ def checks_for(script, tmp_path, control=None) -> tuple[dict, FakeRuntime]:
 
 
 def test_everything_fine(tmp_path):
-    checks, runtime = checks_for([OK_REPLY, OK_REPLY, OK_REPLY], tmp_path)
+    checks, runtime = checks_for([OK_REPLY, OK_REPLY, TOOL_REPLY], tmp_path)
 
     assert [c.status for c in checks.values()] == [doctor.OK] * 8
     assert list(checks) == [
@@ -58,6 +59,18 @@ def test_everything_fine(tmp_path):
     assert len(runtime.requests) == 3
     assert runtime.requests[0]["inferenceConfig"]["maxTokens"] == doctor.MAX_TOKENS
     assert ["toolConfig" in r for r in runtime.requests] == [False, False, True]
+    assert runtime.requests[2]["inferenceConfig"]["maxTokens"] == doctor.TOOL_MAX_TOKENS
+    assert "called a tool" in checks["Tools"].detail
+
+
+def test_a_model_that_takes_tools_but_never_calls_one_is_a_warning(tmp_path):
+    described = ([{"text": "Sure, I will call the ping tool."}], "end_turn")
+    checks, _ = checks_for([OK_REPLY, OK_REPLY, described], tmp_path)
+
+    assert checks["Tools"].status == doctor.WARN
+    assert "did not call one" in checks["Tools"].detail
+    assert "--no-tools" in checks["Tools"].advice
+    assert not doctor.failed(list(checks.values()))
 
 
 def test_no_credentials_stops_before_any_model_call(tmp_path):
@@ -95,7 +108,7 @@ def test_streaming_and_tools_refusals_are_warnings_with_a_way_out(tmp_path):
 
 def test_model_list_not_allowed_is_not_a_problem(tmp_path):
     denied = aws_error("AccessDeniedException", "not authorized to perform: bedrock:ListFoundationModels")
-    checks, _ = checks_for([OK_REPLY, OK_REPLY, OK_REPLY], tmp_path, Control(denied))
+    checks, _ = checks_for([OK_REPLY, OK_REPLY, TOOL_REPLY], tmp_path, Control(denied))
 
     assert checks["Model list"].status == doctor.SKIP
     assert "/models" in checks["Model list"].detail
@@ -109,7 +122,7 @@ def test_broken_settings_hooks_and_mcp_files_are_reported(tmp_path):
     (home / "hooks.json").write_text(json.dumps({"surprise": []}))
     (home / "mcp.json").write_text(json.dumps({"mcpServers": {"bad": {}}}))
 
-    checks, _ = checks_for([OK_REPLY, OK_REPLY, OK_REPLY], tmp_path)
+    checks, _ = checks_for([OK_REPLY, OK_REPLY, TOOL_REPLY], tmp_path)
 
     assert checks["Settings"].status == doctor.WARN and "defaults in use" in checks["Settings"].detail
     assert checks["Hooks"].status == doctor.FAIL
@@ -118,7 +131,7 @@ def test_broken_settings_hooks_and_mcp_files_are_reported(tmp_path):
 
 
 @pytest.mark.parametrize("script, code, summary", [
-    ([OK_REPLY, OK_REPLY, OK_REPLY], 0, "Everything is ready."),
+    ([OK_REPLY, OK_REPLY, TOOL_REPLY], 0, "Everything is ready."),
     ([aws_error("ResourceNotFoundException")], 1, "1 problem to fix"),
 ])
 def test_run_doctor_prints_each_check_and_returns_the_exit_code(tmp_path, capsys, script, code, summary):
