@@ -64,6 +64,36 @@ File tools cannot leave the folder where TerminaLLM was started.
 | Continue later | `terminallm --continue` picks up the last conversation held in the folder. |
 | Project memory | A short summary of each session is kept per folder and given to later sessions there. It can be shown, cleared, or turned off entirely. |
 
+### Tuned for heavy use
+
+People who run long tasks can change the limits. All of it is in one settings file, `~/.terminallm/config.json`, read at start-up.
+
+| Setting | Default | What it does | For long, heavy sessions |
+|---|---|---|---|
+| `max_turns` | 50 | Model calls allowed for one message. When it is reached the work stops with a message, and the next message lets it continue. | 100 to 150 for large tasks |
+| `compact_threshold` | 100000 | Conversation size, in tokens, that triggers the automatic summary. 0 turns it off. | Lower (60000 for example): each call is cheaper and faster, but details are forgotten sooner. Keep it below the model's context window. |
+| `max_tokens` | 4096 | Longest answer the model may give in one call. | 8192 when the model writes large files in one go and gets cut off |
+| `shell_timeout` | 120 | Longest a shell command may run, in seconds. | 300 to 600 for long builds and test suites |
+
+An example:
+
+```json
+{
+  "max_turns": 120,
+  "compact_threshold": 80000,
+  "max_tokens": 8192,
+  "shell_timeout": 300
+}
+```
+
+Three habits go with these settings:
+
+- **Watch the cost.** With the user's prices in `prices`, the status line shows the estimated cost of the session as it grows.
+- **Fewer questions.** Answering "always" to an approval (for the session, or for the project) stops the same kind of action from being asked again.
+- **Split the work.** `/clear` between unrelated tasks, or `/compact <what to keep>` when changing subject: a short conversation costs less and the model loses its way less often.
+
+The suggested values are starting points, not measured optima. A higher `max_turns` lets the model work longer, and spend more, before the user steps in; Ctrl+C interrupts it at any time and the conversation stays usable.
+
 ### Know what it costs and where you are
 
 | Capability | What the user gets |
@@ -138,6 +168,7 @@ Not checked, because the test account may not call them: Anthropic Claude, OpenA
 - **No Bedrock Guardrails support.** Considered, not built.
 - **Undo is not a time machine.** It covers files changed through the file tools during the current session, not what a shell command or an MCP tool did.
 - **The cost is an estimate** from prices the user types in; the AWS bill is the reference.
+- **No "unlimited" or "runs for hours on its own".** The limits can be raised, not removed; the values suggested for heavy use have not been measured on a long real session, and nothing has been measured about how long it can work unattended.
 - **The status line is shown while typing**, not while the model is answering.
 - **No "first", "only", user numbers or testimonials**: none of that has been measured.
 
