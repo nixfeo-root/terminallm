@@ -331,7 +331,7 @@ The conversation is summarised automatically when it grows past `compact_thresho
 | `max_turns` | 50 | Model calls allowed per message |
 | `shell_timeout` | 120 | Default timeout for `run_shell`, seconds |
 | `compact_threshold` | 100000 | Context size that triggers auto-compaction; 0 = never |
-| `prompt_caching` | false | Add explicit cache points, for models that support them. A model that refuses them gets the request again without them, and the option is turned off for the session with a warning. Some models cache automatically without it |
+| `prompt_caching` | false | Add explicit cache points (after the system prompt and after the tool list), for models that support them; checked with Amazon Nova. A model that only takes the first one keeps it. A model that refuses them gets the request again without them, and the option is turned off for the session with a warning. Some models cache automatically without it |
 | `tools_enabled`, `memory_enabled`, `streaming` | true | Feature switches |
 | `prices` | none | Your prices per model, to see costs (below) |
 

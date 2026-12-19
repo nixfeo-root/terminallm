@@ -46,13 +46,15 @@ class ModelResponse:
 def rejects_cache_point(exc: ClientError) -> bool:
     """True when Bedrock refused a request because of its cachePoint blocks.
 
-    Two answers have been seen: a ValidationException that names the cachePoint
-    field, and, for other model families, an AccessDeniedException saying the
-    request "did not allow prompt caching"."""
+    Three answers have been seen: a ValidationException that names the cachePoint
+    field; for models that take a cache point in the system prompt but not in the
+    tool list, a ValidationException about a malformed `toolConfig/tools` entry;
+    and, for other model families, an AccessDeniedException saying the request
+    "did not allow prompt caching"."""
     err = exc.response.get("Error", {})
     code, message = err.get("Code"), err.get("Message", "").lower()
     if code == "ValidationException":
-        return "cachepoint" in message
+        return "cachepoint" in message or "#/toolconfig/tools" in message
     return code == "AccessDeniedException" and "prompt caching" in message
 
 
@@ -90,6 +92,9 @@ class BedrockClient:
         self.profile = cfg.get("profile") or None
         self.max_tokens = int(cfg.get("max_tokens") or 4096)
         self.prompt_caching = bool(cfg.get("prompt_caching", False))
+        # Some models take a cache point after the system prompt but not after the
+        # tool list: the second one is dropped first when a request is refused.
+        self.cache_tools = self.prompt_caching
         self.notices: list[str] = []  # things the user should be told; the CLI shows and empties it
         self._client = client
         self._control = control_client
@@ -143,11 +148,12 @@ class BedrockClient:
             "messages": messages,
             "inferenceConfig": {"maxTokens": max_tokens or self.max_tokens},
         }
-        cache_point = [{"cachePoint": {"type": "default"}}] if self.prompt_caching else []
+        cache_point = [{"cachePoint": {"type": "default"}}]
         if system:
-            req["system"] = [{"text": system}] + cache_point
+            req["system"] = [{"text": system}] + (cache_point if self.prompt_caching else [])
         if tool_specs:
-            req["toolConfig"] = {"tools": list(tool_specs) + cache_point}
+            after_tools = cache_point if self.prompt_caching and self.cache_tools else []
+            req["toolConfig"] = {"tools": list(tool_specs) + after_tools}
         return req
 
     def _call(
@@ -158,20 +164,26 @@ class BedrockClient:
         tool_specs: Optional[list[dict]],
         max_tokens: Optional[int] = None,
     ) -> dict:
-        """Call Converse or ConverseStream. A model without explicit cache points
-        rejects the whole request: send it again without them, and stop adding them."""
+        """Call Converse or ConverseStream. A model that does not take the cache
+        points rejects the whole request. It is sent again, first without the cache
+        point after the tool list (some models only take the one after the system
+        prompt), then without any, and the choice is kept for the session."""
         method = getattr(self._get_client(), operation)
-        try:
-            return method(**self.build_request(messages, system, tool_specs, max_tokens))
-        except ClientError as e:
-            if not (self.prompt_caching and rejects_cache_point(e)):
-                raise
-        self.prompt_caching = False
-        self.notices.append(
-            f"'{self.model_id}' does not accept explicit cache points: prompt_caching is off "
-            "for this session. Set \"prompt_caching\": false in the configuration to stop trying."
-        )
-        return method(**self.build_request(messages, system, tool_specs, max_tokens))
+        while True:
+            try:
+                return method(**self.build_request(messages, system, tool_specs, max_tokens))
+            except ClientError as e:
+                if not (self.prompt_caching and rejects_cache_point(e)):
+                    raise
+                whole_feature = e.response.get("Error", {}).get("Code") == "AccessDeniedException"
+            if self.cache_tools and tool_specs and system and not whole_feature:
+                self.cache_tools = False
+                continue
+            self.prompt_caching = False
+            self.notices.append(
+                f"'{self.model_id}' does not accept explicit cache points: prompt_caching is off "
+                "for this session. Set \"prompt_caching\": false in the configuration to stop trying."
+            )
 
     def converse(
         self,
