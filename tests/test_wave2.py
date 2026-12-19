@@ -344,6 +344,31 @@ def test_cache_points_are_dropped_when_the_model_rejects_them():
     assert len(other.requests) == 1 and strict.prompt_caching is True
 
 
+def test_cache_points_are_dropped_when_refused_as_access_denied():
+    """Some model families answer a cache point with AccessDenied, not a validation error."""
+    def denied(message):
+        return ClientError({"Error": {"Code": "AccessDeniedException", "Message": message}}, "Converse")
+
+    refusal = denied(
+        "You invoked an unsupported model or your request did not allow prompt caching. "
+        "See the documentation for more information."
+    )
+    runtime = FakeRuntime([refusal, ([{"text": "hello"}], "end_turn")])
+    client = BedrockClient({"model_id": "m", "prompt_caching": True}, client=runtime)
+    msgs = [{"role": "user", "content": [{"text": "hi"}]}]
+
+    assert client.converse(msgs, "sys").text == "hello"
+    assert "cachePoint" not in json.dumps({k: v for k, v in runtime.requests[1].items() if k != "messages"})
+    assert client.prompt_caching is False and len(client.notices) == 1
+
+    # A real permission problem is not retried.
+    other = FakeRuntime([denied("User is not authorized to perform: bedrock:InvokeModel")])
+    strict = BedrockClient({"model_id": "m", "prompt_caching": True}, client=other)
+    with pytest.raises(ClientError):
+        strict.converse(msgs, "sys")
+    assert len(other.requests) == 1 and strict.prompt_caching is True
+
+
 def test_list_models_merges_models_and_profiles():
     class Control:
         def list_foundation_models(self, **kw):
