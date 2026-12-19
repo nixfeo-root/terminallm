@@ -1,6 +1,6 @@
 # TerminaLLM: what it does
 
-A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.14.1** (19 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
+A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.14.2** (19 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
 
 ## In one paragraph
 
@@ -83,7 +83,7 @@ File tools cannot leave the folder where TerminaLLM was started.
 
 ## How far each claim has been checked
 
-"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (187 tests, run on Linux and Windows with Python 3.11 and 3.12 at every change).
+"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (189 tests, run on Linux and Windows with Python 3.11 and 3.12 at every change).
 
 | Area | Automated | Live | Not checked yet |
 |---|---|---|---|
@@ -101,7 +101,7 @@ File tools cannot leave the folder where TerminaLLM was started.
 | Web page reading | yes | yes | |
 | Image input | yes | yes: seven models accepted a test image, four named its colour correctly | larger, real-world images |
 | `/models` listing | yes | the listing call, through `doctor` (191 entries) | the `/models` screen itself |
-| Explicit prompt caching option | yes (including the fallback) | fallback only, on four models | a model that accepts it |
+| Explicit prompt caching option | yes (including the fallback) | yes: cache reads reported with Amazon Nova Lite and Nova 2 Lite, which had none without the option; fallback on Kimi K3 and GLM 5 | the saving on a long session |
 | Models other than the default | | yes, 12 models (table below) | the models this account may not call |
 | Windows, interactive | tests only | | by hand |
 | Linux, interactive | tests only | | by hand |

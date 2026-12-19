@@ -326,7 +326,8 @@ def test_cache_points_are_dropped_when_the_model_rejects_them():
     client = BedrockClient({"model_id": "m", "prompt_caching": True}, client=runtime)
     msgs = [{"role": "user", "content": [{"text": "hi"}]}]
 
-    assert client.converse_stream(msgs, "sys", [{"toolSpec": {}}]).text == "hello"
+    # No tools in this call: there is one cache point, so one retry is enough.
+    assert client.converse_stream(msgs, "sys").text == "hello"
     assert "cachePoint" in json.dumps(runtime.requests[0]["system"])
     assert "cachePoint" not in json.dumps({k: v for k, v in runtime.requests[1].items() if k != "messages"})
     assert client.prompt_caching is False
@@ -342,6 +343,45 @@ def test_cache_points_are_dropped_when_the_model_rejects_them():
     with pytest.raises(ClientError):
         strict.converse(msgs, "sys")
     assert len(other.requests) == 1 and strict.prompt_caching is True
+
+
+def test_cache_point_after_the_tools_is_dropped_first():
+    """Some models take a cache point after the system prompt but not after the tool list."""
+    refusal = ClientError({"Error": {"Code": "ValidationException", "Message": (
+        "The model returned the following errors: Malformed input request: "
+        "#/toolConfig/tools/1: extraneous key [cachePoint] is not permitted"
+    )}}, "Converse")
+    runtime = FakeRuntime([refusal, ([{"text": "hello"}], "end_turn"), ([{"text": "again"}], "end_turn")])
+    client = BedrockClient({"model_id": "m", "prompt_caching": True}, client=runtime)
+    msgs = [{"role": "user", "content": [{"text": "hi"}]}]
+
+    assert client.converse(msgs, "sys", [{"toolSpec": {}}]).text == "hello"
+    retried = runtime.requests[1]
+    assert retried["system"][-1] == {"cachePoint": {"type": "default"}}
+    assert retried["toolConfig"]["tools"] == [{"toolSpec": {}}]
+    assert client.prompt_caching is True and client.notices == []
+
+    # The choice is kept: the next call goes through at once, still caching the system prompt.
+    assert client.converse(msgs, "sys", [{"toolSpec": {}}]).text == "again"
+    assert len(runtime.requests) == 3
+    assert "cachePoint" in json.dumps(runtime.requests[2]["system"])
+    assert "cachePoint" not in json.dumps(runtime.requests[2]["toolConfig"])
+
+
+def test_cache_points_are_dropped_in_two_steps_when_none_is_accepted():
+    def refusal():
+        return ClientError({"Error": {"Code": "ValidationException", "Message": (
+            "This model doesn't support the cachePoint field. Remove cachePoint and try again."
+        )}}, "Converse")
+
+    runtime = FakeRuntime([refusal(), refusal(), ([{"text": "hello"}], "end_turn")])
+    client = BedrockClient({"model_id": "m", "prompt_caching": True}, client=runtime)
+    msgs = [{"role": "user", "content": [{"text": "hi"}]}]
+
+    assert client.converse(msgs, "sys", [{"toolSpec": {}}]).text == "hello"
+    assert len(runtime.requests) == 3
+    assert "cachePoint" not in json.dumps({k: v for k, v in runtime.requests[2].items() if k != "messages"})
+    assert client.prompt_caching is False and len(client.notices) == 1
 
 
 def test_cache_points_are_dropped_when_refused_as_access_denied():
