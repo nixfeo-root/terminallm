@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -53,6 +54,28 @@ def rejects_cache_point(exc: ClientError) -> bool:
     if code == "ValidationException":
         return "cachepoint" in message
     return code == "AccessDeniedException" and "prompt caching" in message
+
+
+_THINKING_BLOCK = re.compile(r"\s*<thinking>.*?</thinking>", re.DOTALL)
+_THINKING_OPEN = "<thinking>"
+
+
+def visible_text(text: str, streaming: bool = False) -> str:
+    """The text to show for one model answer: without the `<thinking>…</thinking>`
+    blocks some models (Amazon Nova) write at the start of their answers.
+
+    Only blocks at the very start are removed, so the tag stays visible when it is
+    part of the answer itself (in code, in a quoted example). The conversation
+    history keeps what the model wrote. With `streaming`, a block still being
+    written is hidden too."""
+    rest, found = text, False
+    while (match := _THINKING_BLOCK.match(rest)):
+        rest, found = rest[match.end():], True
+    if streaming:
+        start = rest.lstrip()
+        if start and (start.startswith(_THINKING_OPEN) or _THINKING_OPEN.startswith(start)):
+            return ""
+    return rest.lstrip() if found else text
 
 
 def clean_content(content: list[dict]) -> list[dict]:
@@ -250,7 +273,7 @@ class BedrockClient:
         resp = self.converse(
             [{"role": "user", "content": [{"text": prompt}]}], system=system, max_tokens=max_tokens
         )
-        return resp.text.strip()
+        return visible_text(resp.text).strip()
 
     # ── Model discovery (control plane; needs bedrock:List* permissions) ─────
 

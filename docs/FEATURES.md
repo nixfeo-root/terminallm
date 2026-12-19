@@ -1,6 +1,6 @@
 # TerminaLLM: what it does
 
-A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.14.0** (19 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
+A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.14.1** (19 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
 
 ## In one paragraph
 
@@ -83,7 +83,7 @@ File tools cannot leave the folder where TerminaLLM was started.
 
 ## How far each claim has been checked
 
-"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (181 tests, run on Linux and Windows with Python 3.11 and 3.12 at every change).
+"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (187 tests, run on Linux and Windows with Python 3.11 and 3.12 at every change).
 
 | Area | Automated | Live | Not checked yet |
 |---|---|---|---|
@@ -113,7 +113,7 @@ One small task per model, in `us-east-1`: read a file, write the result to anoth
 | Model | Agent task | Image |
 |---|---|---|
 | `us.amazon.ergo-1.0` (default) | yes | not accepted by the model |
-| `us.amazon.nova-lite-v1:0` | yes (its answer shows `<thinking>` tags) | correct |
+| `us.amazon.nova-lite-v1:0` | yes (the `<thinking>` notes it writes before its answers are hidden since 0.14.1) | correct |
 | `us.amazon.nova-2-lite-v1:0` | yes | accepted, but the model said it could not see it |
 | `zai.glm-5` | yes | not accepted by the model |
 | `zai.glm-4.7-flash` | yes | not tried (text only) |

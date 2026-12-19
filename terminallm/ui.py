@@ -27,6 +27,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 
 from .agent import AgentEvents
+from .bedrock import visible_text
 from .config import config_dir, ensure_dirs
 from .pricing import format_cost
 from .tools import ApprovalRequest
@@ -294,17 +295,20 @@ class StreamRenderer:
     def feed(self, chunk: str) -> None:
         self.text += chunk
         if self._live is not None:
-            self._live.update(_Tail(self.text))
+            shown = visible_text(self.text, streaming=True)
+            if shown.strip():
+                self._live.update(_Tail(shown))
 
     def stop(self) -> None:
         if self._live is not None:
             self._live.stop()
             self._live = None
-        if self.text.strip():
+        shown = visible_text(self.text)
+        if shown.strip():
             if console.is_terminal:
-                console.print(Markdown(self.text))
+                console.print(Markdown(shown))
             else:
-                console.print(self.text, markup=False, highlight=False)
+                console.print(shown, markup=False, highlight=False)
         self.text = ""
 
 

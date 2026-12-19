@@ -15,7 +15,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-from .bedrock import BedrockClient
+from .bedrock import BedrockClient, visible_text
 
 EMPTY_RESPONSE = "(empty response)"
 INTERRUPTED = "Interrupted by the user before this tool ran."
@@ -108,7 +108,7 @@ class Agent:
             [{"role": "user", "content": [{"text": prompt}]}], system=COMPACT_SYSTEM, max_tokens=2500
         )
         self._count(resp.usage, turn_usage)
-        summary = resp.text.strip()
+        summary = visible_text(resp.text).strip()
         if not summary:
             return False
         if mid_turn:
@@ -219,7 +219,8 @@ class Agent:
             if not any("text" in b or "toolUse" in b for b in content):
                 content.append({"text": EMPTY_RESPONSE})
             else:
-                texts.extend(b["text"] for b in content if "text" in b)
+                shown = (visible_text(b["text"]) for b in content if "text" in b)
+                texts.extend(t for t in shown if t.strip())
                 result.text = "\n\n".join(texts)
 
             self.messages.append({"role": "assistant", "content": content})
