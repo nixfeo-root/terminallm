@@ -810,7 +810,7 @@ def run_doctor(cfg: dict, workdir: Path, client: Optional[BedrockClient] = None)
 
     ui.print_info(
         f"TerminaLLM {__version__} · checking your set-up. "
-        "The model checks send three tiny requests."
+        "The model checks send three small requests."
     )
     checks = []
     steps = doctor.run(cfg, workdir, client or BedrockClient(cfg))

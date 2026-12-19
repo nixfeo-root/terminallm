@@ -93,7 +93,7 @@ terminallm -p "Which file defines the CLI arguments?" --json | jq -r .result
 terminallm doctor
 ```
 
-It checks, one line each: your settings file, hooks and MCP declarations, AWS credentials, that the model answers, that streaming works, that the model accepts tools, and whether your identity may list models. Whatever is wrong comes with what to do about it. The model checks send three tiny requests (a few dozen tokens). The exit code is 1 when something essential fails, so it can be used in a script. `/doctor` does the same from inside a session.
+It checks, one line each: your settings file, hooks and MCP declarations, AWS credentials, that the model answers, that streaming works, that the model calls a tool when asked, and whether your identity may list models. Whatever is wrong comes with what to do about it. The model checks send three small requests (a few hundred tokens at most). The exit code is 1 when something essential fails, so it can be used in a script. `/doctor` does the same from inside a session.
 
 ## Use
 

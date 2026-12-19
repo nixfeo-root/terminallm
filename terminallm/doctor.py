@@ -1,7 +1,7 @@
 """`terminallm doctor`: check, step by step, that everything needed to work is there.
 
 Each check says what was found and, when something is wrong, what to do about it.
-The model checks send three tiny requests (a few dozen tokens in total).
+The model checks send three small requests (a few hundred tokens at most).
 """
 
 from __future__ import annotations
@@ -23,9 +23,13 @@ from .pricing import parse_prices
 OK, WARN, FAIL, SKIP = "ok", "warn", "fail", "skip"
 PROMPT = [{"role": "user", "content": [{"text": "Reply with the single word OK."}]}]
 MAX_TOKENS = 16
+# The tool check asks for a real tool call. Models that think before they act
+# need room for it, so this request gets a larger limit than the two others.
+TOOL_PROMPT = [{"role": "user", "content": [{"text": "Call the ping tool now."}]}]
+TOOL_MAX_TOKENS = 300
 PING_TOOL = {"toolSpec": {
     "name": "ping",
-    "description": "Does nothing. Only here to check that tools are accepted.",
+    "description": "Does nothing. Only here to check that the model can call a tool.",
     "inputSchema": {"json": {"type": "object", "properties": {}, "required": []}},
 }}
 
@@ -73,11 +77,23 @@ def run(cfg: dict, workdir: Path, client: BedrockClient) -> Iterator[Check]:
                 "Without it, set \"streaming\": false in the settings file.",
             )
 
+        reply: list = []
         tools = _timed(
-            lambda: client.converse(PROMPT, tool_specs=[PING_TOOL], max_tokens=MAX_TOKENS), model, region
+            lambda: reply.append(
+                client.converse(TOOL_PROMPT, tool_specs=[PING_TOOL], max_tokens=TOOL_MAX_TOKENS)
+            ),
+            model, region,
         )
-        if tools.status == OK:
-            yield Check(OK, "Tools", "the model accepts tool definitions")
+        if tools.status == OK and any("toolUse" in block for block in reply[0].content):
+            yield Check(OK, "Tools", "the model called a tool when asked")
+        elif tools.status == OK:
+            yield Check(
+                WARN, "Tools", "the model accepts tools but did not call one when asked",
+                "Some models take tool definitions and never use them: they describe what they "
+                "would do instead of doing it.\nRun the check again to be sure. If it stays, this "
+                "model can only chat (--no-tools); to let TerminaLLM work on files, pick another "
+                "one with /model <id>.",
+            )
         else:
             yield Check(
                 WARN, "Tools", "the model refused a request that offers a tool",

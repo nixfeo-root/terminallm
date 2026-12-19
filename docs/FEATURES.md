@@ -1,6 +1,6 @@
 # TerminaLLM: what it does
 
-A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.13.2** (19 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
+A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.14.0** (19 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
 
 ## In one paragraph
 
@@ -76,14 +76,14 @@ File tools cannot leave the folder where TerminaLLM was started.
 
 | Capability | What the user gets |
 |---|---|
-| `terminallm doctor` | Eight checks (settings, hooks, MCP declarations, AWS credentials, model answer, streaming, tool support, model listing), each with what to do when it fails. |
+| `terminallm doctor` | Eight checks (settings, hooks, MCP declarations, AWS credentials, model answer, streaming, a real tool call, model listing), each with what to do when it fails. |
 | Clear Bedrock errors | Access denied, unknown model, throttling, expired credentials: each is translated into a sentence that says what to do. |
 | Switch model | `/model <id>` during a session, `--model` for one run, `/models` to list what the account can see. |
 | Scripts and CI | `terminallm -p "..."` runs one prompt and exits; changes are refused unless `--yes` is given. `--json` returns one JSON object with the answer, usage, estimated cost and the tools called. |
 
 ## How far each claim has been checked
 
-"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (180 tests, run on Linux and Windows with Python 3.11 and 3.12 at every change).
+"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (181 tests, run on Linux and Windows with Python 3.11 and 3.12 at every change).
 
 | Area | Automated | Live | Not checked yet |
 |---|---|---|---|
@@ -92,7 +92,7 @@ File tools cannot leave the folder where TerminaLLM was started.
 | Hooks | yes | yes | |
 | Sub-agents, task list, skills, custom commands | yes | yes | |
 | Compaction, `--continue`, memory | yes | yes | |
-| `doctor` | yes | yes (all green, unknown model, unknown profile) | streaming refused, tools refused |
+| `doctor` | yes | yes (all green, unknown model, unknown profile, a model that never calls tools; the tool check agrees with the agent task on all 15 models below) | streaming refused, tools refused |
 | Cost estimate | yes | yes, with placeholder prices | real prices |
 | Status line | yes | yes, in a simulated terminal | its look in real terminal applications |
 | `--print`, `--json` | yes | yes | |
