@@ -8,7 +8,16 @@ import pytest
 from botocore.exceptions import ClientError
 
 from terminallm import memory
-from terminallm.agent import COMPACT_PREFIX, COMPACT_RESUME, Agent, AgentEvents, render_conversation
+from terminallm.agent import (
+    COMPACT_PREFIX,
+    COMPACT_RESUME,
+    SUMMARY_MAX_TOKENS,
+    SUMMARY_MAX_TOKENS_SMALL,
+    Agent,
+    AgentEvents,
+    CompactError,
+    render_conversation,
+)
 from terminallm.bedrock import BedrockClient
 from terminallm.cli import AppState, parse_args
 from terminallm.config import DEFAULT_CONFIG, config_dir
@@ -131,7 +140,49 @@ def test_compact_does_nothing_on_a_short_or_failed_summary(make_client):
     assert agent.compact() is False
     agent.send("hello")
     before = list(agent.messages)
-    assert agent.compact() is False and agent.messages == before
+    with pytest.raises(CompactError, match="no summary"):
+        agent.compact()
+    assert agent.messages == before
+
+
+THINKING_ONLY = ([{"reasoningContent": {"redactedContent": b"x"}}], "max_tokens")
+
+
+def test_summary_is_asked_again_with_more_room_when_thinking_used_the_limit(make_client):
+    """A model that thinks first can reach the output limit before writing a word."""
+    client, runtime = make_client([
+        ([{"text": "hi"}], "end_turn"), THINKING_ONLY, ([{"text": "the summary"}], "end_turn"),
+    ])
+    agent = Agent(client, SPECS, echo)
+    agent.send("hello")
+
+    assert agent.compact() is True
+    assert "the summary" in agent.messages[0]["content"][0]["text"]
+    limits = [r["inferenceConfig"]["maxTokens"] for r in runtime.requests[1:]]
+    assert limits == list(SUMMARY_MAX_TOKENS)
+
+
+def test_no_summary_even_with_more_room_is_an_error_that_says_why(make_client):
+    client, runtime = make_client([([{"text": "hi"}], "end_turn"), THINKING_ONLY, THINKING_ONLY])
+    agent = Agent(client, SPECS, echo)
+    agent.send("hello")
+    before = list(agent.messages)
+
+    with pytest.raises(CompactError, match="output limit"):
+        agent.compact()
+    assert agent.messages == before and len(runtime.requests) == 3
+
+
+def test_summary_falls_back_to_a_small_limit_for_models_with_a_low_output_limit(make_client):
+    too_much = ClientError({"Error": {"Code": "ValidationException", "Message": (
+        "The maximum tokens you requested exceeds the model limit of 4096."
+    )}}, "Converse")
+    client, runtime = make_client([([{"text": "hi"}], "end_turn"), too_much, ([{"text": "short summary"}], "end_turn")])
+    agent = Agent(client, SPECS, echo)
+    agent.send("hello")
+
+    assert agent.compact() is True
+    assert runtime.requests[2]["inferenceConfig"]["maxTokens"] == SUMMARY_MAX_TOKENS_SMALL
 
 
 def test_render_conversation_clips_long_results_and_keeps_the_end():
@@ -180,7 +231,7 @@ def test_compaction_inside_a_long_turn(make_client):
     seen = []
 
     class Events(AgentEvents):
-        def on_compact(self, tokens_before, done):
+        def on_compact(self, tokens_before, done, reason=""):
             seen.append((tokens_before, done))
 
     result = agent.send("a long job", events=Events())
@@ -210,11 +261,36 @@ def test_a_failed_compaction_inside_a_turn_does_not_stop_it(make_client):
     seen = []
 
     class Events(AgentEvents):
-        def on_compact(self, tokens_before, done):
-            seen.append(done)
+        def on_compact(self, tokens_before, done, reason=""):
+            seen.append((done, reason))
 
     assert agent.send("go", events=Events()).text == "done anyway"
-    assert seen == [False] and len(runtime.requests[2]["messages"]) == 3
+    assert len(runtime.requests[2]["messages"]) == 3
+    # The reason is passed on, so the user is not left guessing.
+    assert seen[0][0] is False and "slow down" in seen[0][1]
+    assert_valid_history(agent.messages)
+
+
+def test_a_failed_compaction_is_not_tried_again_in_the_same_turn(make_client):
+    """Each try sends the whole conversation: after a failure, wait for the next message."""
+    throttled = ClientError({"Error": {"Code": "ThrottlingException", "Message": "slow down"}}, "Converse")
+    client, runtime = make_client([
+        big([tool_use("echo", {"v": "one"})], "tool_use", 900),
+        throttled,
+        big([tool_use("echo", {"v": "two"}, "t2")], "tool_use", 900),
+        big([tool_use("echo", {"v": "three"}, "t3")], "tool_use", 900),
+        ([{"text": "done"}], "end_turn"),
+    ])
+    agent = Agent(client, SPECS, echo)
+    agent.compact_threshold = 500
+    seen = []
+
+    class Events(AgentEvents):
+        def on_compact(self, tokens_before, done, reason=""):
+            seen.append(done)
+
+    assert agent.send("go", events=Events()).text == "done"
+    assert seen == [False] and len(runtime.requests) == 5
     assert_valid_history(agent.messages)
 
 
