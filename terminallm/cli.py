@@ -15,7 +15,7 @@ from rich.console import Console
 from rich.prompt import Prompt
 
 from . import __version__, hooks, memory, pricing, ui
-from .agent import Agent, AgentEvents, TurnResult
+from .agent import Agent, AgentEvents, CompactError, TurnResult
 from .bedrock import BedrockClient, describe_error, visible_text
 from .config import DEFAULT_CONFIG, config_file, load_config, save_config
 from .skills import (
@@ -280,6 +280,9 @@ def compact(state: AppState, focus: str = "", automatic: bool = False) -> bool:
         return False
     except (ClientError, BotoCoreError) as e:
         ui.print_warning(f"Compaction failed; the conversation is unchanged. {_describe(e, state)}")
+        return False
+    except CompactError as e:
+        ui.print_warning(f"Compaction failed; the conversation is unchanged. {e}")
         return False
     finally:
         show_client_notices(state)
@@ -702,9 +705,9 @@ class PrintEvents(AgentEvents):
         self.prefix = prefix
         self.show_text = show_text
 
-    def on_compact(self, tokens_before: int, done: bool) -> None:
+    def on_compact(self, tokens_before: int, done: bool, reason: str = "") -> None:
         who = self.prefix if self.prefix != "[tool] " else ""  # only a sub-agent needs naming
-        ui.print_info(who + ui.compact_note(tokens_before, done))
+        ui.print_info(who + ui.compact_note(tokens_before, done, reason))
 
     def on_stream_start(self) -> None:
         self._text = ""

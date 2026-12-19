@@ -1,6 +1,6 @@
 # TerminaLLM: when it does not work
 
-A guide for whoever answers "it doesn't work": support, or the user themselves. It covers version 0.14.0.
+A guide for whoever answers "it doesn't work": support, or the user themselves. It covers version 0.14.3.
 
 Almost every first-run problem is one of two things: the install (Python too old, command not found) or the AWS side (no credentials, or credentials that may not call the model). TerminaLLM itself stores no AWS key and has no account system, so there is nothing to reset on our side.
 
@@ -63,6 +63,7 @@ A case seen for real: a Bedrock API key failed with `bedrock:CallWithBearerToken
 | What the user sees | Cause | What to do |
 |---|---|---|
 | `Bedrock rejected the request` in a long conversation | The conversation is larger than the model's context window | `/compact`, or `/clear` to start again. Lower `compact_threshold` in the settings below the model's window |
+| `Context is large (… tokens) but compaction failed`, again and again (version 0.14.2 or older, seen with the default model) | The model used up the output limit of the summary request on its own thinking, so no summary came back. Nothing is lost: work continues with the full conversation, which keeps growing | Update to 0.14.3 or newer (`uv tool install --upgrade terminallm`). Until then, `/clear` when a task is finished. From 0.14.3 the message also says why a compaction failed |
 | `does not accept images` | The model has no vision | Send the message without the image, or switch model |
 | `Stopped after 50 model calls (max_turns)` | A long task reached the step limit | Send another message to let it continue |
 | `Response cut off at the output limit` | The answer was longer than `max_tokens` | `/tokens <n>` with a larger number |

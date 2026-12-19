@@ -280,8 +280,10 @@ class BedrockClient:
             return {"reasoningContent": {"reasoningText": reasoning}}
         return None
 
-    def complete_text(self, prompt: str, max_tokens: int = 400, system: str = "") -> str:
-        """One-shot text completion without tools (summaries, compaction)."""
+    def complete_text(self, prompt: str, max_tokens: int = 1500, system: str = "") -> str:
+        """One-shot text completion without tools (session summaries). The limit
+        leaves room for models that think before they answer: with a small one,
+        the answer can be cut short or missing."""
         resp = self.converse(
             [{"role": "user", "content": [{"text": prompt}]}], system=system, max_tokens=max_tokens
         )

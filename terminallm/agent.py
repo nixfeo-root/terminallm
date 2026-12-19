@@ -15,7 +15,9 @@ import json
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-from .bedrock import BedrockClient, visible_text
+from botocore.exceptions import BotoCoreError, ClientError
+
+from .bedrock import BedrockClient, describe_error, visible_text
 
 EMPTY_RESPONSE = "(empty response)"
 INTERRUPTED = "Interrupted by the user before this tool ran."
@@ -43,7 +45,17 @@ COMPACT_PROMPT = (
     "Do not invent anything. Reply with the summary only.\n\n<conversation>\n"
 )
 
+# Output limits tried for the summary, in order. Models that think before they
+# answer spend part of the limit on that: a small limit can be used up before
+# the first word of the summary. The second value is tried when that happens.
+SUMMARY_MAX_TOKENS = (6_000, 16_000)
+SUMMARY_MAX_TOKENS_SMALL = 2_500  # for models whose own output limit is below the first value
+
 Dispatch = Callable[[str, dict], "tuple[str, bool]"]
+
+
+class CompactError(Exception):
+    """The model was asked for a summary and gave none."""
 
 
 class AgentEvents:
@@ -54,7 +66,7 @@ class AgentEvents:
     def on_stream_end(self) -> None: ...
     def on_tool_call(self, name: str, tool_input: dict) -> None: ...
     def on_tool_result(self, name: str, result: str, is_error: bool) -> None: ...
-    def on_compact(self, tokens_before: int, done: bool) -> None: ...
+    def on_compact(self, tokens_before: int, done: bool, reason: str = "") -> None: ...
 
 
 @dataclass
@@ -87,6 +99,7 @@ class Agent:
         # Context tokens above which the conversation is compacted between two
         # model calls of the same turn; 0 = never.
         self.compact_threshold = 0
+        self._compact_failed = False  # a compaction failed during the current turn
 
     def clear(self) -> None:
         self.messages.clear()
@@ -96,26 +109,43 @@ class Agent:
 
     def compact(self, focus: str = "", mid_turn: bool = False, turn_usage: Optional[dict] = None) -> bool:
         """Replace the conversation with a model-written summary.
-        Returns False when there is nothing worth compacting. The tokens of
-        the summary call are counted in the session's usage (and in
-        `turn_usage` when given)."""
+        Returns False when there is nothing worth compacting, and raises
+        CompactError when the model gives no summary. The tokens of the
+        summary calls are counted in the session's usage (and in `turn_usage`
+        when given)."""
         if len(self.messages) < 2:
             return False
         prompt = COMPACT_PROMPT + render_conversation(self.messages) + "\n</conversation>"
         if focus:
             prompt += f"\n\nPay particular attention to: {focus}"
-        resp = self.client.converse(
-            [{"role": "user", "content": [{"text": prompt}]}], system=COMPACT_SYSTEM, max_tokens=2500
-        )
-        self._count(resp.usage, turn_usage)
-        summary = visible_text(resp.text).strip()
-        if not summary:
-            return False
+        summary = self._summarise(prompt, turn_usage)
         if mid_turn:
             summary += COMPACT_RESUME
         self.messages[:] = [{"role": "user", "content": [{"text": COMPACT_PREFIX + summary}]}]
         self.context_tokens = 0
         return True
+
+    def _summarise(self, prompt: str, turn_usage: Optional[dict]) -> str:
+        request = [{"role": "user", "content": [{"text": prompt}]}]
+        stop_reason = ""
+        for attempt, limit in enumerate(SUMMARY_MAX_TOKENS):
+            try:
+                resp = self.client.converse(request, system=COMPACT_SYSTEM, max_tokens=limit)
+            except ClientError as e:
+                message = e.response.get("Error", {}).get("Message", "").lower()
+                if attempt or not ("max" in message and "token" in message):
+                    raise
+                # The model's own output limit is lower than what was asked.
+                resp = self.client.converse(request, system=COMPACT_SYSTEM, max_tokens=SUMMARY_MAX_TOKENS_SMALL)
+            self._count(resp.usage, turn_usage)
+            summary = visible_text(resp.text).strip()
+            stop_reason = resp.stop_reason
+            if summary or stop_reason != "max_tokens":
+                break
+        if not summary:
+            why = " (it used up its output limit before writing it)" if stop_reason == "max_tokens" else ""
+            raise CompactError(f"The model returned no summary{why}.")
+        return summary
 
     def _count(self, usage: dict, turn_usage: Optional[dict] = None) -> None:
         for key in USAGE_KEYS:
@@ -128,15 +158,22 @@ class Agent:
                 per_model[key] = per_model.get(key, 0) + n
 
     def _compact_if_large(self, events: AgentEvents, result: TurnResult) -> bool:
-        """Between two model calls of a turn. A failure leaves the conversation as it was."""
+        """Between two model calls of a turn. A failure leaves the conversation as it
+        was, and is not tried again during the turn: every try is a large request."""
         if not self.compact_threshold or self.context_tokens <= self.compact_threshold:
             return False
+        if self._compact_failed:
+            return False
         before = self.context_tokens
+        done, reason = False, ""
         try:
             done = self.compact(mid_turn=True, turn_usage=result.usage)
-        except Exception:  # noqa: BLE001 - the turn goes on with the full conversation
-            done = False
-        events.on_compact(before, done)
+        except (ClientError, BotoCoreError) as e:
+            reason = describe_error(e, getattr(self.client, "model_id", ""), getattr(self.client, "region", "") or "")
+        except Exception as e:  # noqa: BLE001 - the turn goes on with the full conversation
+            reason = str(e)
+        self._compact_failed = not done
+        events.on_compact(before, done, reason)
         return done
 
     # ── One user message → final answer ──────────────────────────────────────
@@ -153,6 +190,7 @@ class Agent:
         events = events or AgentEvents()
         tools_on = bool(use_tools and self.tool_specs and self.dispatch)
         restore = self._append_user(user_text, attachments or [])
+        self._compact_failed = False
         result = TurnResult()
         try:
             self._loop(system, events, tools_on, result)
