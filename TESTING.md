@@ -33,6 +33,12 @@ terminallm
 | `/usage` | Token counts and current context size |
 | Ask for a long essay, press Ctrl+C mid-answer | "Interrupted", prompt returns, next message works |
 | `/exit`, then `terminallm --continue` | "Continuing the last conversation"; it remembers the code word |
+| A second session in the same folder with one message, `/exit`, then `terminallm --resume` | A numbered list of the two conversations, the most recent first, with how each started; typing `2` continues the older one |
+| `/resume` in that session, then Enter | The list again, the conversation in progress marked; "Nothing changed." |
+| `/resume clear`, then `/resume` | The other conversation is forgotten; only the one in progress is listed |
+| `terminallm --continue` in two terminals, then a message in each | The first to answer says nothing more; the second says "This conversation was continued in another session" after its answer; `/resume` lists both conversations |
+| `terminallm --continue` in two terminals, a message in one, then `/resume` in the other | The conversation is listed as "(continued in another session)", with two more messages; choosing it answers "Continuing: …" with that number of messages |
+| `terminallm --continue` in two terminals, a message in one, `/clear` in the other | `terminallm --resume` still lists the conversation, with the two messages more |
 
 ### Doctor
 
@@ -51,6 +57,7 @@ terminallm
 |---|---|
 | Start, look under the prompt | A discreet line: the model, then "new conversation" |
 | Send one message | The line now gives the context size and its share of the auto-compact threshold (and the cost, with prices set) |
+| `/exit`, `terminallm --continue`, look under the prompt | "conversation continued" with the number of messages; the context size is back after the next answer |
 | `/plan`, then `/tools off` | "plan mode" and "tools off" appear on the line; `/model <id>` changes the model shown |
 
 ### Costs

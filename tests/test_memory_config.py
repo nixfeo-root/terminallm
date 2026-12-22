@@ -1,10 +1,26 @@
 import json
+from pathlib import Path
 
-from terminallm import memory
+from terminallm import memory, update
 from terminallm.bedrock import BedrockClient, clean_content
 from terminallm.cli import parse_args
-from terminallm.config import DEFAULT_CONFIG, config_file, load_config, save_config
+from terminallm.config import DEFAULT_CONFIG, config_dir, config_file, load_config, save_config
 from terminallm.skills import SkillRegistry, build_system_prompt
+
+from .conftest import REAL_AWS_SESSION, REAL_FETCH_PYPI, RUN_HOME
+
+
+def test_the_settings_folder_of_a_test_is_never_the_real_one(monkeypatch, tmp_path):
+    """Not even after monkeypatch.undo(), which undoes whatever a fixture set with it,
+    nor when a test takes the variable away: the home folder is one made for the run."""
+    assert config_dir() == tmp_path / "tllm-home"
+    monkeypatch.undo()
+    assert config_dir() == tmp_path / "tllm-home"
+    assert memory.memory_dir() == tmp_path / "tllm-home" / "memory"
+    assert update.fetch_pypi is not REAL_FETCH_PYPI  # the guard on pypi.org is still in place too,
+    assert BedrockClient._get_session is not REAL_AWS_SESSION  # and the one on the AWS session
+    monkeypatch.delenv("TERMINALLM_HOME")
+    assert Path.home() == Path(RUN_HOME) and config_dir() == Path(RUN_HOME) / ".terminallm"
 
 
 def _messages():

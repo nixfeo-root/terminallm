@@ -25,6 +25,7 @@ from rich.segment import Segment
 from rich.spinner import Spinner
 from rich.syntax import Syntax
 from rich.table import Table
+from rich.text import Text
 
 from .agent import AgentEvents
 from .bedrock import visible_text
@@ -56,6 +57,8 @@ HELP_TEXT = """
   /clear              Clear the screen and the conversation
   /compact \\[focus]    Summarise the conversation to free context
   /export \\[file]      Save the conversation as Markdown in this folder
+  /resume \\[number]    Continue another saved conversation of this folder
+  /resume clear       Forget the other saved conversations of this folder
   /usage              Token usage and current context size
 
 [bold white]Skills[/bold white] (the model loads them by itself when a task matches)
@@ -102,7 +105,8 @@ HELP_TEXT = """
   /<name> \\[args]      Your own command from .terminallm/commands/<name>.md
 
 [dim]Ctrl+C interrupts a response. Use ↑↓ for input history.
-Start with `terminallm --continue` to pick up the last conversation in this folder.[/dim]
+`terminallm --continue` picks up the last conversation of this folder;
+`terminallm --resume` lets you choose among the saved ones.[/dim]
 """
 
 
@@ -120,20 +124,23 @@ def print_rule(title: str = "", style: str = "dim") -> None:
     console.print(Rule(title, style=style))
 
 
+# emoji=False in the four helpers: a message is shown as it is. A path, a title or
+# a model name holding ":name:" is not a request for an emoji.
+
 def print_error(msg: str) -> None:
-    console.print(f"[bold red]✗[/bold red] {escape(str(msg))}")
+    console.print(f"[bold red]✗[/bold red] {escape(str(msg))}", emoji=False)
 
 
 def print_success(msg: str) -> None:
-    console.print(f"[bold green]✓[/bold green] {escape(str(msg))}")
+    console.print(f"[bold green]✓[/bold green] {escape(str(msg))}", emoji=False)
 
 
 def print_warning(msg: str) -> None:
-    console.print(f"[bold yellow]![/bold yellow] {escape(str(msg))}")
+    console.print(f"[bold yellow]![/bold yellow] {escape(str(msg))}", emoji=False)
 
 
 def print_info(msg: str) -> None:
-    console.print(f"[bold cyan]·[/bold cyan] {escape(str(msg))}")
+    console.print(f"[bold cyan]·[/bold cyan] {escape(str(msg))}", emoji=False)
 
 
 def print_usage(usage: dict, prefix: str = "", cost: Optional[float] = None) -> None:
@@ -221,6 +228,51 @@ def print_history_table(sessions: list[dict]) -> None:
             escape(summary[:80] + ("..." if len(summary) > 80 else "")),
         )
     console.print(table)
+
+
+def print_conversations(conversations: list[dict], current: str = "", elsewhere: str = "") -> None:
+    """The conversations saved for this folder, numbered from the most recent.
+    `current` is the id of the one in progress; `elsewhere`, the id of the one on
+    screen when another session has saved it since: its row is then that other copy."""
+    table = Table(show_header=True, header_style="bold cyan", border_style="dim")
+    table.add_column("#", justify="right", style="bold white")
+    table.add_column("Last used", width=16)
+    table.add_column("Msgs", justify="right")
+    table.add_column("Started with", style="dim")
+    for number, conversation in enumerate(conversations, 1):
+        # Text, not markup: a title is shown as it was typed, brackets and colons included.
+        title = Text(conversation["title"])
+        if conversation["id"] == current:
+            title.append("  (in progress)", style="green")
+        elif conversation["id"] == elsewhere:
+            title.append("  (continued in another session)", style="yellow")
+        table.add_row(str(number), Text(conversation["when"]), str(conversation["messages"]), title)
+    console.print(table)
+
+
+def count_messages(number: int) -> str:
+    """"1 message", "2 messages": a conversation compacted into a summary holds one."""
+    return f"{number} message" if number == 1 else f"{number} messages"
+
+
+def conversation_number(typed: str) -> int:
+    """The number a user typed for a conversation; 0, which no conversation has,
+    for anything that is not a plain number of reasonable length."""
+    typed = typed.strip()
+    return int(typed) if typed.isascii() and typed.isdigit() and len(typed) <= 6 else 0
+
+
+def ask_conversation() -> Optional[int]:
+    """The number typed by the user, or None for Enter, Ctrl+C or the end of input."""
+    try:
+        answer = Prompt.ask(
+            "[bold cyan]Continue which one?[/bold cyan] Its number, or Enter to leave things as they are",
+            default="", show_default=False, console=console,
+        ).strip()
+    except (KeyboardInterrupt, EOFError):
+        console.print()
+        return None
+    return conversation_number(answer) if answer else None
 
 
 def print_config_table(cfg: dict) -> None:
@@ -563,6 +615,7 @@ BUILTIN_COMMANDS = {
     "/clear": "Clear the screen and the conversation",
     "/compact": "Replace the conversation with a summary",
     "/export": "Write the conversation to a Markdown file",
+    "/resume": "Continue another saved conversation of this folder",
     "/usage": "Token usage and context size",
     "/skill": "List, pin or unpin a skill",
     "/tools": "Enable or disable tools",
@@ -655,14 +708,19 @@ def status_bar_text(
     cost: Optional[float] = None,
     plan_mode: bool = False,
     tools_enabled: bool = True,
+    messages: int = 0,
 ) -> str:
-    """The line under the prompt: where you are, at a glance."""
+    """The line under the prompt: where you are, at a glance. `messages` is how
+    many a conversation that was just continued holds: its size is not known
+    before the next answer. Zero for any other conversation."""
     parts = [model]
     if context_tokens and compact_threshold:
         share = min(999, round(100 * context_tokens / compact_threshold))
         parts.append(f"context {context_tokens:,} tokens ({share}% of auto-compact)")
     elif context_tokens:
         parts.append(f"context {context_tokens:,} tokens")
+    elif messages:
+        parts.append(f"conversation continued ({count_messages(messages)})")
     else:
         parts.append("new conversation")
     if cost is not None:

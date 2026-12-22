@@ -115,8 +115,8 @@ def test_image_mention_becomes_an_image_block_and_survives_resume(make_client, t
     assert sent[0] == images[0] and "text" in sent[1]
     assert_valid_history(agent.messages)
 
-    memory.save_resume("/work/img", agent.messages)
-    assert memory.load_resume("/work/img") == agent.messages
+    memory.save_conversation("/work/img", "0a1b2c3d", agent.messages)
+    assert memory.load_conversation("/work/img", "0a1b2c3d")[0] == agent.messages
     assert "PNG" not in str(memory.transcript(agent.messages))
 
 

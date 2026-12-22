@@ -1,6 +1,6 @@
 # TerminaLLM: what it does
 
-A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.16.0** (22 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
+A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.17.0** (22 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
 
 ## In one paragraph
 
@@ -61,7 +61,7 @@ File tools cannot leave the folder where TerminaLLM was started.
 | Capability | What the user gets |
 |---|---|
 | Automatic compaction | A conversation that grows too large is summarised automatically, including in the middle of a long task, which then continues. |
-| Continue later | `terminallm --continue` picks up the last conversation held in the folder. |
+| Continue later | `terminallm --continue` picks up the last conversation held in the folder. `terminallm --resume`, or `/resume` inside a session, lists the ten most recent conversations of the folder and continues the one chosen. |
 | Export | `/export` writes the conversation to a Markdown file in the project folder: the messages, the answers, the tools called and a shortened view of what they returned. It never replaces a file. |
 | Project memory | A short summary of each session is kept per folder and given to later sessions there. It can be shown, cleared, or turned off entirely. |
 
@@ -115,7 +115,7 @@ The suggested values are starting points, not measured optima. A higher `max_tur
 
 ## How far each claim has been checked
 
-"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (317 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change).
+"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (417 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change).
 
 | Area | Automated | Live | Not checked yet |
 |---|---|---|---|
@@ -123,7 +123,9 @@ The suggested values are starting points, not measured optima. A higher `max_tur
 | Undo | yes | yes | |
 | Hooks | yes | yes | |
 | Sub-agents, task list, skills, custom commands | yes | yes | |
-| Compaction, `--continue`, memory | yes | yes | |
+| Compaction, memory | yes | yes | |
+| `--continue` | yes | yes up to 0.16.0; with the storage rewritten in 0.17.0, `terminallm --continue` run in a simulated terminal without a model answering: the conversation kept by an older version taken over (one file before, one conversation after), its four messages loaded, the status line saying "conversation continued (4 messages)" | a continued conversation with a model that answers, since 0.17.0 |
+| `--resume`, `/resume` | yes | yes, in a simulated terminal, without a model answering: three saved conversations listed and two of them chosen in turn, one being the conversation taken over from an older version; `/resume clear` and `/clear`; two interactive sessions on the same conversation, the second having chosen it with `/resume`: the first lists it as "(continued in another session)", `/clear` there leaves the saved copy, a message refused by the service changes nothing, and that copy can be chosen from the list | going on with a chosen conversation when the model answers; the warning when two sessions both get an answer in the same conversation (automated tests only); a folder with ten conversations; Windows and Linux |
 | `/export` | yes | yes, in a simulated terminal, on a conversation held with Amazon Nova Lite in an earlier real session and resumed with `--continue` (no model answered during the check) | an export in the session where the model answered; a conversation held with the default model; a long conversation; how the file looks on sites that display Markdown |
 | `doctor` | yes | yes (all green, unknown model, unknown profile, a model that never calls tools; the tool check agrees with the agent task on all 15 models below) | streaming refused, tools refused |
 | `update` | yes | yes: against pypi.org, in copies installed for the test with `uv tool`, `uv pip`, pipx and pip (the right command each time), in a copy installed from a file, and with the connection refused or the name not resolved | Windows and Linux by hand; a real release newer than the user's (the test used copies with a lowered version number); a network that drops packets silently |

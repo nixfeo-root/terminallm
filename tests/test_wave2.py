@@ -1,7 +1,6 @@
 """Skills in files, project instructions, compaction, resume, model listing."""
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -211,7 +210,8 @@ def test_auto_compaction_before_a_turn(make_client, tmp_path, monkeypatch):
     result = cli.send("go on", state, cli.PrintEvents())
     assert result is not None and len(runtime.requests) == 2
     assert state.agent.messages[0]["content"][0]["text"].startswith(COMPACT_PREFIX)
-    assert memory.load_resume(str(tmp_path.resolve())) == state.agent.messages
+    saved, _ = memory.load_conversation(str(tmp_path.resolve()), state.conversation_id)
+    assert saved == state.agent.messages
 
 
 def big(content, stop_reason, tokens):
@@ -321,36 +321,7 @@ def test_manual_compaction_is_counted_in_the_session_usage(make_client):
     assert sum(agent.total_usage.values()) == 30
 
 
-# ── Resume ───────────────────────────────────────────────────────────────────
-
-def test_resume_roundtrip_keeps_tool_results_and_bytes():
-    messages = [
-        {"role": "user", "content": [{"text": "hi"}]},
-        {"role": "assistant", "content": [
-            {"reasoningContent": {"redactedContent": b"\x00\x01binary"}},
-            {"toolUse": {"toolUseId": "t1", "name": "read_file", "input": {"path": "a"}}},
-        ]},
-        {"role": "user", "content": [{"toolResult": {"toolUseId": "t1", "content": [{"text": "file body"}]}}]},
-    ]
-    memory.save_resume("/work/a", messages)
-    assert memory.load_resume("/work/a") == messages
-    assert memory.load_resume("/work/b") == []
-
-    path = memory._resume_file("/work/a")
-    if os.name == "posix":  # Windows has no owner-only mode bits; the user profile's ACL applies
-        assert oct(path.stat().st_mode & 0o777) == "0o600"
-    memory.save_resume("/work/a", [])
-    assert not path.exists() and memory.load_resume("/work/a") == []
-
-
-def test_resume_ignores_a_damaged_file():
-    path = memory._resume_file("/work/a")
-    path.parent.mkdir(parents=True)
-    for bad in ["{not json", json.dumps({"workdir": "/work/a", "messages": [{"role": "system", "content": []}]}),
-                json.dumps({"workdir": "/elsewhere", "messages": [{"role": "user", "content": [{"text": "x"}]}]})]:
-        path.write_text(bad)
-        assert memory.load_resume("/work/a") == []
-
+# ── Resume (the storage itself and /resume are in tests/test_resume.py) ──────
 
 def test_continue_flag_restores_the_conversation(make_client, tmp_path):
     from terminallm import cli

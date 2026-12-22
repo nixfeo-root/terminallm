@@ -34,7 +34,7 @@ The virtual environment holds absolute paths: recreate it if the folder is moved
 | `terminallm/pricing.py` | Cost estimates from the user's own prices (`prices` in the settings); no built-in price list |
 | `terminallm/hooks.py` | The user's hooks: `hooks.json`, commands run around tool calls |
 | `terminallm/skills.py` | SKILL.md discovery, custom commands, instruction files, system prompt |
-| `terminallm/memory.py` | Per-project sessions, summaries, resume file |
+| `terminallm/memory.py` | Per-project sessions, summaries, and the conversations kept for `--continue` and `/resume` |
 | `terminallm/export.py` | `/export`: the conversation as a Markdown file in the working directory |
 | `terminallm/ui.py` | All terminal rendering and input (Rich, prompt_toolkit) |
 | `terminallm/builtin_skills/` | Built-in skills, one `SKILL.md` each |
@@ -53,7 +53,7 @@ The virtual environment holds absolute paths: recreate it if the folder is moved
 
 ## Conventions
 
-- New behaviour comes with a test. Tests never call AWS: use `make_client` from `tests/conftest.py`. The autouse fixture points `TERMINALLM_HOME` at a temporary folder; never touch the real one.
+- New behaviour comes with a test. Tests never call AWS: use `make_client` from `tests/conftest.py`. The autouse fixture points `TERMINALLM_HOME` at a temporary folder; never touch the real one. To limit a patch to part of a test, use `with monkeypatch.context()`, never `monkeypatch.undo()`, which also undoes what fixtures set. Loading `tests/conftest.py`, from a script of your own too, points `TERMINALLM_HOME` and the home folder at a temporary folder for the run.
 - Adding a tool: spec + `ToolBox` method + registration in `ToolBox.__init__`, raise `ToolError` for failures, document it in the README tools table.
 - UI text lives in `ui.py`; `tools.py` and `agent.py` do not print.
 - New dependencies and changes to file formats under `~/.terminallm` are discussed first.
