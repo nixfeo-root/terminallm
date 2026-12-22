@@ -130,6 +130,16 @@ def test_broken_settings_hooks_and_mcp_files_are_reported(tmp_path):
     assert doctor.failed(list(checks.values()))
 
 
+def test_a_settings_file_that_is_not_utf8_is_reported_not_raised(tmp_path):
+    home = config_dir()
+    home.mkdir(parents=True)
+    (home / "config.json").write_bytes(b"\xff\xfe" + '{"model_id": "m"}'.encode("utf-16-le"))  # saved as UTF-16
+
+    checks, _ = checks_for([OK_REPLY, OK_REPLY, TOOL_REPLY], tmp_path)
+
+    assert checks["Settings"].status == doctor.WARN and "cannot be read, defaults in use" in checks["Settings"].detail
+
+
 @pytest.mark.parametrize("script, code, summary", [
     ([OK_REPLY, OK_REPLY, TOOL_REPLY], 0, "Everything is ready."),
     ([aws_error("ResourceNotFoundException")], 1, "1 problem to fix"),

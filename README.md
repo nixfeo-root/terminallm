@@ -35,7 +35,7 @@ Something else goes wrong? [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) li
 
 Already have Python 3.11 or later? `pipx install terminallm` or `pip install terminallm` work too. If `pip` answers `Requires-Python >=3.11`, your Python is too old: use the uv way above.
 
-You get the `terminallm` command and its short form `tllm`. To update later: `uv tool upgrade terminallm` (or `pipx upgrade terminallm`). To run from the source code instead, see [CONTRIBUTING.md](CONTRIBUTING.md).
+You get the `terminallm` command and its short form `tllm`. To update later: `uv tool upgrade terminallm` (or `pipx upgrade terminallm`); `terminallm update` tells you whether there is anything newer. To run from the source code instead, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Developed on macOS; the test suite also runs on Linux and Windows. On Windows, shell commands go through `cmd.exe`, and interactive use has not been checked by hand yet.
 
@@ -94,6 +94,14 @@ terminallm doctor
 ```
 
 It checks, one line each: your settings file, hooks and MCP declarations, AWS credentials, that the model answers, that streaming works, that the model calls a tool when asked, and whether your identity may list models. Whatever is wrong comes with what to do about it. The model checks send three small requests (a few hundred tokens at most). The exit code is 1 when something essential fails, so it can be used in a script. `/doctor` does the same from inside a session.
+
+### Staying up to date
+
+```bash
+terminallm update
+```
+
+It asks pypi.org for the latest version and compares it with yours. When a newer one exists, it gives the command for the way your copy was installed (uv, pipx or pip); it installs nothing itself. The request is made only when you type the command, never at start-up, and carries nothing about you or your project. The exit code is 1 when pypi.org could not be asked.
 
 ## Use
 
@@ -324,6 +332,7 @@ The conversation is summarised automatically when it grows past `compact_thresho
 - OAuth tokens of remote MCP servers you signed in to are in `~/.terminallm/mcp-tokens.json`, owner-only; `/mcp logout <name>` removes them.
 - Everything is stored locally in `~/.terminallm/` (override with `TERMINALLM_HOME`). Session history keeps the text of the conversation, not tool results. Conversation content is sent to Amazon Bedrock in your AWS account, and nowhere else.
 - Turn all of this off with `"memory_enabled": false` in `~/.terminallm/config.json`.
+- `terminallm update` asks pypi.org for the latest version number, only when you type it; the request carries nothing about you, your project or your conversations.
 - `/export` is apart from all of this: it writes a file only when you ask, in the working directory, with ordinary file permissions. The file contains tool results, shortened.
 
 ## Settings
@@ -367,6 +376,7 @@ terminallm/
 ├── mcp_client.py  # MCP servers: configuration, connection, tool calls
 ├── mcp_oauth.py   # OAuth sign-in for remote MCP servers, token file
 ├── doctor.py    # terminallm doctor: set-up checks
+├── update.py    # terminallm update: is there a newer version on PyPI
 ├── pricing.py   # cost estimates from your own prices
 ├── hooks.py     # your hooks: commands run before and after tool calls
 ├── memory.py    # per-project sessions and summaries

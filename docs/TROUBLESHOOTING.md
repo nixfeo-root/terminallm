@@ -1,6 +1,6 @@
 # TerminaLLM: when it does not work
 
-A guide for whoever answers "it doesn't work": support, or the user themselves. It covers version 0.14.3.
+A guide for whoever answers "it doesn't work": support, or the user themselves. It covers version 0.16.0.
 
 Almost every first-run problem is one of two things: the install (Python too old, command not found) or the AWS side (no credentials, or credentials that may not call the model). TerminaLLM itself stores no AWS key and has no account system, so there is nothing to reset on our side.
 
@@ -35,7 +35,7 @@ uv tool install terminallm
 
 Then open a new terminal and run `terminallm doctor`.
 
-To update: `uv tool upgrade terminallm` or `pipx upgrade terminallm`, depending on how it was installed.
+To update: `uv tool upgrade terminallm` or `pipx upgrade terminallm`, depending on how it was installed. From version 0.16.0, `terminallm update` says whether a newer version exists and gives the command for the way this copy was installed (uv, pipx or pip); it needs to reach pypi.org and installs nothing.
 
 ## AWS problems
 

@@ -35,8 +35,9 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         prog="terminallm",
         description="Agent CLI for Amazon Bedrock. Run it from the folder you want to work in.",
     )
-    p.add_argument("command", nargs="?", choices=["doctor"],
-                   help="doctor: check AWS access, the model and your settings, then exit")
+    p.add_argument("command", nargs="?", choices=["doctor", "update"],
+                   help="doctor: check AWS access, the model and your settings, then exit. "
+                        "update: say whether a newer version exists and how to get it (asks pypi.org), then exit")
     p.add_argument("-p", "--print", dest="prompt", metavar="PROMPT",
                    help="run one prompt non-interactively, print the answer and exit")
     p.add_argument("-c", "--continue", dest="resume", action="store_true",
@@ -849,6 +850,24 @@ def run_doctor(cfg: dict, workdir: Path, client: Optional[BedrockClient] = None)
     return 1 if doctor.failed(checks) else 0
 
 
+def run_update(fetch=None) -> int:
+    """Say whether PyPI has a newer version, and how to get it. Nothing is
+    installed. Returns 1 when PyPI could not be asked."""
+    from . import update
+
+    try:
+        with ui.status("Asking pypi.org for the latest version..."):
+            report = update.check(fetch)
+    except update.UpdateError as e:
+        ui.print_error(f"Could not ask pypi.org for the latest version: {e}. You have TerminaLLM {__version__}.")
+        return 1
+    except KeyboardInterrupt:
+        ui.print_warning("Cancelled.")
+        return 1
+    ui.print_update(report)
+    return 0
+
+
 # ── Entry point ──────────────────────────────────────────────────────────────
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -867,6 +886,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         if args.command == "doctor":
             return run_doctor({**saved_cfg, **overrides}, Path.cwd())
+        if args.command == "update":
+            return run_update()
         if args.prompt is not None:
             return run_print(
                 args.prompt, saved_cfg, overrides, args.yes, args.resume, args.plan, args.as_json,

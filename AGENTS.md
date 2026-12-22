@@ -30,6 +30,7 @@ The virtual environment holds absolute paths: recreate it if the folder is moved
 | `terminallm/mcp_client.py` | MCP configuration and the background event loop |
 | `terminallm/mcp_oauth.py` | OAuth sign-in for remote MCP servers: token file, local callback |
 | `terminallm/doctor.py` | `terminallm doctor`: set-up checks, each with what to do when it fails |
+| `terminallm/update.py` | `terminallm update`: asks PyPI for the latest version and says how to get it; installs nothing |
 | `terminallm/pricing.py` | Cost estimates from the user's own prices (`prices` in the settings); no built-in price list |
 | `terminallm/hooks.py` | The user's hooks: `hooks.json`, commands run around tool calls |
 | `terminallm/skills.py` | SKILL.md discovery, custom commands, instruction files, system prompt |
@@ -43,7 +44,7 @@ The virtual environment holds absolute paths: recreate it if the folder is moved
 
 1. **Conversation history is always valid.** Whenever `Agent.send` returns or raises (including Ctrl+C), every `toolUse` has its `toolResult`, roles alternate, and no text block is empty. `tests/test_agent.py::assert_valid_history` checks this; use it in new agent tests.
 2. **File tools stay inside the working directory.** Resolve every path with `ToolBox.safe_path`.
-3. **Anything with side effects asks first.** File changes, shell commands, web requests, MCP tool calls and starting a project's MCP server go through `Permissions.approve`. Plan mode refuses file changes even in `auto` mode.
+3. **Anything with side effects asks first.** File changes, shell commands, web requests, MCP tool calls and starting a project's MCP server go through `Permissions.approve`. Plan mode refuses file changes even in `auto` mode. A command the user types themselves (`/undo`, `/export`, `terminallm update`) is its own approval; none of them ever runs unasked (there is no update check at start-up).
 4. **A repository cannot grant itself anything.** Saved permissions, approvals and hooks live under the user's `~/.terminallm`, never in the project. A project's `.mcp.json` cannot ask for an OAuth sign-in. Project-provided content (`.mcp.json`, `.terminallm/skills`, `TERMINALLM.md`, `AGENTS.md`) is untrusted input.
 5. **No credentials, ever.** The tool does not read, write or store AWS credential files; it uses the standard credential chain. No secret in code, tests, logs or config. The one thing stored is what the user signed in to themselves: OAuth tokens of their own remote MCP servers, in `~/.terminallm/mcp-tokens.json`, owner-only, never printed or logged.
 6. **Model-agnostic.** Use Converse features generically. Do not send fields only some model families accept (for example `toolResult.status`); optional features such as `prompt_caching` are opt-in.

@@ -125,7 +125,7 @@ def _settings() -> Check:
         return Check(OK, "Settings", f"no settings file yet, defaults in use ({path})")
     try:
         stored = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as e:
+    except (ValueError, OSError, RecursionError) as e:  # not JSON, or not UTF-8 text
         return Check(
             WARN, "Settings", f"{path} cannot be read, defaults in use",
             f"{e}\nFix the file, or remove it and run /setup.",

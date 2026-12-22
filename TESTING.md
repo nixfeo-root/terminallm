@@ -42,6 +42,8 @@ terminallm
 | `terminallm doctor --model no.such-model` | "Model answers" fails with what to do; streaming and tools are skipped; exit code 1 |
 | `AWS_PROFILE=nope terminallm doctor` | "AWS credentials" fails, no model call is tried |
 | `/doctor` inside a session | The same checks, then back to the prompt |
+| `terminallm update` | From this checkout: one line saying yours is the latest version, or is newer than the latest on PyPI; or the newer version and "This copy comes from <folder>, not from PyPI". From a copy installed with uv, pipx or pip: the newer version and the command to get it. Nothing is installed; exit code 0 |
+| `terminallm update` with the network off | "Could not ask pypi.org for the latest version", why, your version; exit code 1 |
 
 ### Status line
 
