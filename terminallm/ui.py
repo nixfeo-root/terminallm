@@ -464,6 +464,28 @@ def print_doctor_summary(checks: list) -> None:
         print_success("Everything is ready.")
 
 
+def print_update(report) -> None:
+    """What `terminallm update` found: see update.Report."""
+    if report.state == "same":
+        print_success(f"TerminaLLM {report.current} is the latest version.")
+        return
+    if report.state == "ahead":
+        print_success(f"TerminaLLM {report.current} is newer than the latest version on PyPI ({report.latest}).")
+        return
+    if report.state == "newer":
+        print_warning(f"TerminaLLM {report.latest} is available; you have {report.current}.")
+    else:  # one of the two is not a plain version number: both are shown, the user decides
+        print_info(f"PyPI has TerminaLLM {report.latest}; you have {report.current}.")
+    if report.installer == "source":
+        hint = f"This copy comes from {report.origin}, not from PyPI: update it there."
+    elif report.in_an_environment:
+        hint = f"To update: {report.command}  (in the environment where it is installed)"
+    else:
+        hint = f"To update: {report.command}"
+    # soft_wrap: a command or a path is left in one piece, for the terminal to wrap, so it can be copied.
+    console.print(f"[bold cyan]·[/bold cyan] {escape(hint)}", soft_wrap=True)
+
+
 def print_undo(outcomes: list[tuple[str, str]]) -> None:
     if not outcomes:
         print_info("Nothing to undo: no file change made by the model in this session is left to put back.")

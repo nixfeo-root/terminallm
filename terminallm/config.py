@@ -57,8 +57,8 @@ def load_config() -> dict:
             stored = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(stored, dict):
                 cfg.update({k: v for k, v in stored.items() if k in DEFAULT_CONFIG})
-        except (json.JSONDecodeError, OSError):
-            pass  # corrupted file: fall back to defaults
+        except (ValueError, OSError, RecursionError):
+            pass  # not JSON, or not even text: fall back to defaults
     return cfg
 
 

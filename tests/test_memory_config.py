@@ -66,6 +66,9 @@ def test_config_roundtrip_and_unknown_keys():
     config_file().write_text("{not json")
     assert load_config() == DEFAULT_CONFIG
 
+    config_file().write_bytes(b"\xff\xfe" + '{"model_id": "m"}'.encode("utf-16-le"))  # saved as UTF-16
+    assert load_config() == DEFAULT_CONFIG
+
 
 def test_cli_arguments():
     args = parse_args(["-p", "hello", "--model", "m", "--profile", "dev", "--region", "eu-west-1", "--no-tools"])

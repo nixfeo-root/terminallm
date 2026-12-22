@@ -85,3 +85,23 @@ def make_client():
 def isolated_home(tmp_path, monkeypatch):
     """Never touch the real ~/.terminallm."""
     monkeypatch.setenv("TERMINALLM_HOME", str(tmp_path / "tllm-home"))
+
+
+@pytest.fixture(autouse=True)
+def pypi_is_never_asked(monkeypatch):
+    """No test reaches pypi.org: `terminallm update` is the only thing that may ask
+    it, and its tests give their own opener or their own answer. A request made
+    anywhere else, even one whose failure is swallowed, fails the test."""
+    from terminallm import update
+
+    real, asked = update.fetch_pypi, []
+
+    def fetch_pypi(opener=None):
+        if opener is None:
+            asked.append("pypi.org")
+            raise AssertionError("a test asked pypi.org")
+        return real(opener)
+
+    monkeypatch.setattr(update, "fetch_pypi", fetch_pypi)
+    yield asked
+    assert asked == [], "pypi.org was asked during this test"

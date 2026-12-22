@@ -1,6 +1,6 @@
 # TerminaLLM: what it does
 
-A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.15.0** (22 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
+A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.16.0** (22 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
 
 ## In one paragraph
 
@@ -108,13 +108,14 @@ The suggested values are starting points, not measured optima. A higher `max_tur
 | Capability | What the user gets |
 |---|---|
 | `terminallm doctor` | Eight checks (settings, hooks, MCP declarations, AWS credentials, model answer, streaming, a real tool call, model listing), each with what to do when it fails. |
+| `terminallm update` | Says whether a newer version is on PyPI and gives the command for the way the copy was installed (uv, pipx or pip). It installs nothing, and asks pypi.org only when the command is typed. |
 | Clear Bedrock errors | Access denied, unknown model, throttling, expired credentials: each is translated into a sentence that says what to do. |
 | Switch model | `/model <id>` during a session, `--model` for one run, `/models` to list what the account can see. |
 | Scripts and CI | `terminallm -p "..."` runs one prompt and exits; changes are refused unless `--yes` is given. `--json` returns one JSON object with the answer, usage, estimated cost and the tools called. |
 
 ## How far each claim has been checked
 
-"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (246 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change).
+"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (317 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change).
 
 | Area | Automated | Live | Not checked yet |
 |---|---|---|---|
@@ -125,6 +126,7 @@ The suggested values are starting points, not measured optima. A higher `max_tur
 | Compaction, `--continue`, memory | yes | yes | |
 | `/export` | yes | yes, in a simulated terminal, on a conversation held with Amazon Nova Lite in an earlier real session and resumed with `--continue` (no model answered during the check) | an export in the session where the model answered; a conversation held with the default model; a long conversation; how the file looks on sites that display Markdown |
 | `doctor` | yes | yes (all green, unknown model, unknown profile, a model that never calls tools; the tool check agrees with the agent task on all 15 models below) | streaming refused, tools refused |
+| `update` | yes | yes: against pypi.org, in copies installed for the test with `uv tool`, `uv pip`, pipx and pip (the right command each time), in a copy installed from a file, and with the connection refused or the name not resolved | Windows and Linux by hand; a real release newer than the user's (the test used copies with a lowered version number); a network that drops packets silently |
 | Cost estimate | yes | yes, with placeholder prices | real prices |
 | Status line | yes | yes, in a simulated terminal | its look in real terminal applications |
 | `--print`, `--json` | yes | yes | |
@@ -170,6 +172,7 @@ Not checked, because the test account may not call them: Anthropic Claude, OpenA
 - **No Bedrock Guardrails support.** Considered, not built.
 - **Undo is not a time machine.** It covers files changed through the file tools during the current session, not what a shell command or an MCP tool did.
 - **The cost is an estimate** from prices the user types in; the AWS bill is the reference.
+- **`terminallm update` does not update.** It says whether a newer version exists and what to type; it never installs anything and never checks by itself.
 - **No "unlimited" or "runs for hours on its own".** The limits can be raised, not removed; the values suggested for heavy use have not been measured on a long real session, and nothing has been measured about how long it can work unattended.
 - **The status line is shown while typing**, not while the model is answering.
 - **No "first", "only", user numbers or testimonials**: none of that has been measured.
