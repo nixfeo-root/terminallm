@@ -1,8 +1,26 @@
+import atexit
+import os
+import shutil
+import tempfile
+
 import pytest
 
-from terminallm.bedrock import BedrockClient
+# From the moment this file is loaded, the settings folder is one made for the
+# run, and so is the home folder itself: a test that removes TERMINALLM_HOME, or
+# sets it to "~/...", ends up under that folder too, not in the real ~/.terminallm.
+# This comes before the imports below: botocore works out its own folders (~/.aws)
+# when it is imported. Two things it cannot cover, which a test must not do:
+# removing HOME itself, and naming a folder as "~<login>/...".
+# The isolated_home fixture then gives each test a settings folder of its own.
+RUN_HOME = tempfile.mkdtemp(prefix="terminallm-tests-")
+os.environ["TERMINALLM_HOME"] = os.environ["HOME"] = os.environ["USERPROFILE"] = RUN_HOME
+atexit.register(shutil.rmtree, RUN_HOME, ignore_errors=True)
 
+from terminallm import update  # noqa: E402
+from terminallm.bedrock import BedrockClient  # noqa: E402
 
+REAL_FETCH_PYPI = update.fetch_pypi
+REAL_AWS_SESSION = BedrockClient._get_session
 DEFAULT_USAGE = {"inputTokens": 10, "outputTokens": 5}
 
 
@@ -82,26 +100,53 @@ def make_client():
 
 
 @pytest.fixture(autouse=True)
-def isolated_home(tmp_path, monkeypatch):
-    """Never touch the real ~/.terminallm."""
-    monkeypatch.setenv("TERMINALLM_HOME", str(tmp_path / "tllm-home"))
+def isolated_home(tmp_path):
+    """Never touch the real ~/.terminallm.
+
+    The variable is set here directly, not with monkeypatch: a test that calls
+    monkeypatch.undo() would otherwise undo it for the rest of its run. What is
+    set when this file is loaded is the net under it."""
+    home, before = str(tmp_path / "tllm-home"), os.environ["TERMINALLM_HOME"]
+    os.environ["TERMINALLM_HOME"] = home
+    yield
+    used = os.environ.get("TERMINALLM_HOME")
+    os.environ["TERMINALLM_HOME"] = before
+    assert used == home, "a test changed TERMINALLM_HOME: it may have used another settings folder"
 
 
 @pytest.fixture(autouse=True)
-def pypi_is_never_asked(monkeypatch):
+def pypi_is_never_asked():
     """No test reaches pypi.org: `terminallm update` is the only thing that may ask
     it, and its tests give their own opener or their own answer. A request made
-    anywhere else, even one whose failure is swallowed, fails the test."""
-    from terminallm import update
-
-    real, asked = update.fetch_pypi, []
+    anywhere else, even one whose failure is swallowed, fails the test.
+    Put in place directly, for the reason given in isolated_home."""
+    asked = []
 
     def fetch_pypi(opener=None):
         if opener is None:
             asked.append("pypi.org")
             raise AssertionError("a test asked pypi.org")
-        return real(opener)
+        return REAL_FETCH_PYPI(opener)
 
-    monkeypatch.setattr(update, "fetch_pypi", fetch_pypi)
+    update.fetch_pypi = fetch_pypi
     yield asked
+    update.fetch_pypi = REAL_FETCH_PYPI
     assert asked == [], "pypi.org was asked during this test"
+
+
+@pytest.fixture(autouse=True)
+def aws_is_never_asked():
+    """No test builds the real AWS session: the clients of the tests are given a
+    fake runtime (make_client). A test that reaches it fails, even when the code
+    under test swallows the failure, and nothing is sent. Put in place directly,
+    for the reason given in isolated_home."""
+    asked = []
+
+    def _get_session(self):
+        asked.append("aws")
+        raise AssertionError("a test reached the real AWS session")
+
+    BedrockClient._get_session = _get_session
+    yield asked
+    BedrockClient._get_session = REAL_AWS_SESSION
+    assert asked == [], "the real AWS session was asked for during this test"

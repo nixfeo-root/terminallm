@@ -42,6 +42,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
                    help="run one prompt non-interactively, print the answer and exit")
     p.add_argument("-c", "--continue", dest="resume", action="store_true",
                    help="continue the last conversation held in this folder")
+    p.add_argument("--resume", dest="pick", action="store_true",
+                   help="choose which saved conversation of this folder to continue")
     p.add_argument("--yes", action="store_true",
                    help="with --print: allow file changes and shell commands without asking")
     p.add_argument("--json", dest="as_json", action="store_true",
@@ -57,6 +59,12 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
 
 
 # ── Session state ────────────────────────────────────────────────────────────
+
+# Who the file changes of a conversation belong to once that conversation was kept
+# nowhere (nothing is being saved, or its save failed) and can no longer be continued.
+# Not a conversation id: those are eight hexadecimal digits.
+DROPPED = "dropped"
+
 
 class AppState:
     def __init__(
@@ -106,10 +114,24 @@ class AppState:
         self.agent.compact_threshold = int(self.cfg.get("compact_threshold") or 0)
         self.session = memory.new_session(str(self.workdir))
         self.memory_context = memory.build_memory_context(str(self.workdir)) if self.memory_enabled else ""
+        # The conversation in progress is saved under an id of its own, so that
+        # several of them can be kept for this folder (--continue, /resume).
+        self.conversation_id = memory.new_conversation_id()
+        self.conversation_title = ""
+        self.conversation_mark: Optional[tuple] = None  # the saved copy this session last read or wrote
+        self.undo_notes: dict[str, str] = {}  # notes waiting for conversations that are not in progress
+        self.said_here = False  # something was said in the conversation in progress during this session
+        # Conversations left with /resume after something was said in them: id -> their messages.
+        self.left: dict[str, list[dict]] = {}
+        self.just_continued = False  # no answer yet since the conversation was continued: its size is not known
+        # The last save of the conversation in progress failed: one is owed. And whether
+        # something said since is only on screen (a save may fail with nothing new in it).
+        self.unsaved = self.unsaved_words = False
         self.resumed = 0
         if resume:
-            self.agent.messages = memory.load_resume(str(self.workdir))
-            self.resumed = len(self.agent.messages)
+            saved = memory.list_conversations(str(self.workdir))
+            if saved:
+                self.resume_conversation(saved[0]["id"], already_last=True)
 
         skill = self.skills.get(self.cfg.get("current_skill") or "")
         if skill:
@@ -239,28 +261,155 @@ class AppState:
         return report
 
     def checkpoint(self) -> None:
-        """Keep the conversation on disk so `terminallm --continue` can pick it up."""
-        if self.persist_resume:
+        """Keep the conversation on disk so `terminallm --continue` or /resume can pick it up."""
+        if not self.persist_resume:
+            return
+        workdir = str(self.workdir)
+        try:
+            if not self.conversation_title and self.agent.messages:
+                self.conversation_title = memory.conversation_title(self.agent.messages)
+            on_disk = memory.conversation_mark(workdir, self.conversation_id)
+            if on_disk is not None and on_disk != self.conversation_mark:
+                # Another session saved this conversation since this one read it. That
+                # copy holds what was said there: it is neither written over nor,
+                # when nothing is left here (after /clear), removed.
+                if not self.agent.messages:
+                    self.unsaved = False
+                    return
+                self._goes_its_own_way()
+                on_disk = None  # no copy is expected under the new id
+            saved = self.agent.messages, self.conversation_title
             try:
-                memory.save_resume(str(self.workdir), self.agent.messages)
-            except OSError as e:
+                memory.save_conversation(workdir, self.conversation_id, *saved, expect=on_disk)
+            except memory.SavedElsewhere:  # by another session, while this save was being written
+                self._goes_its_own_way()
+                memory.save_conversation(workdir, self.conversation_id, *saved)
+            self.conversation_mark = memory.conversation_mark(workdir, self.conversation_id)
+            self.unsaved = self.unsaved_words = False
+        except (OSError, ValueError, TypeError, RecursionError) as e:
+            self.unsaved = bool(self.agent.messages)
+            if self.unsaved:
                 ui.print_warning(f"Could not save the conversation for --continue: {e}")
+            else:  # after /clear there was nothing to save: it is the removal of the saved copy that failed
+                ui.print_warning(
+                    f"The saved copy of the conversation just cleared could not be removed ({e}): /resume still "
+                    "lists it. To remove it, continue it with /resume, then type /clear again."
+                )
+
+    def _goes_its_own_way(self) -> None:
+        """What is on screen goes on under an id of its own: the copy saved under the
+        id it had is another session's from now on. The file changes made here
+        follow. The other copy holds the turns they share, tool calls included, but
+        an undo made here is told to this conversation only: if that copy is
+        continued here later, it is not told again."""
+        previous, self.conversation_id = self.conversation_id, memory.new_conversation_id()
+        self.toolbox.changes.rename_owner(previous, self.conversation_id)
+        ui.print_warning(
+            "This conversation was continued in another session: what is said here "
+            "is now kept as a conversation of its own."
+        )
+
+    def resume_conversation(self, conversation_id: str, already_last: bool = False) -> int:
+        """Put a saved conversation in place of the one in progress, which stays
+        saved under its own id. Returns the number of messages it holds; 0 when
+        it is not there or cannot be read, and then nothing changes.
+        `already_last`: it is the most recent conversation of the folder as it is."""
+        workdir = str(self.workdir)
+        mark = memory.conversation_mark(workdir, conversation_id)
+        messages, title = memory.load_conversation(workdir, conversation_id)
+        if not messages:
+            return 0
+        if self.unsaved:
+            # A save is owed to the conversation that is left: one more try before it leaves the screen.
+            self.checkpoint()
+            if not self.unsaved:
+                already_last = False  # saved just now, the one that is left is the most recent: not the one chosen
+        if self.unsaved_words:
+            ui.print_warning(
+                "The conversation in progress could not be saved: what was said in it "
+                "since its last save is dropped."
+            )
+        if self.unsaved_words or (self.said_here and not self.persist_resume):
+            # What was said in it is kept nowhere: the model that made its file changes is
+            # gone with it, and no note about them waits for a copy that may not hold them.
+            # (All its changes are counted so, those of turns that were saved before too.)
+            self.toolbox.changes.rename_owner(self.conversation_id, DROPPED)
+        elif self.undo_note:
+            # What belongs to the conversation that is left stays with it.
+            self.undo_notes[self.conversation_id] = self.undo_note
+        if self.said_here:
+            self.left[self.conversation_id] = self.agent.messages
+        self.agent.messages = messages
+        self.agent.context_tokens = 0  # not known before the next answer
+        self.conversation_id, self.conversation_title, self.conversation_mark = conversation_id, title, mark
+        self.undo_note = self.undo_notes.pop(conversation_id, "")
+        # Back in a conversation of this session: it is in progress again, no longer one
+        # that was left. (With nothing saved, what comes back is the copy from before.)
+        self.said_here = self.left.pop(conversation_id, None) is not None and self.persist_resume
+        self.just_continued, self.unsaved, self.unsaved_words = True, False, False
+        self.resumed = len(messages)
+        if not already_last:
+            # It is the conversation in use from now on: saved again, it becomes the most
+            # recent one, the one --continue goes on with. One that already is the most
+            # recent is left as it is on disk: only continuing it for real changes it.
+            self.checkpoint()
+        return self.resumed
+
+    def new_conversation(self) -> None:
+        """What follows is another conversation (after /clear)."""
+        self.conversation_id, self.conversation_title = memory.new_conversation_id(), ""
+        self.conversation_mark, self.said_here, self.just_continued = None, False, False
+        self.unsaved = self.unsaved_words = False
+
+    def note_undo(self, owner: str, files: list[str]) -> None:
+        """Remember to tell a model that its file changes were undone. The note
+        goes to the conversation whose model made them: at once if it is the one
+        in progress, when it is continued otherwise. A model that only shares the
+        files is told that they changed."""
+        files_said = ", ".join(files)
+        yours = (
+            "[Note from TerminaLLM: the user undid your file changes. These files are back "
+            f"to what they were before (files you had created are gone): {files_said}. "
+            "Read them again before relying on their content.]"
+        )
+        if owner in ("", self.conversation_id):
+            if self.agent.messages:
+                self.undo_note = f"{self.undo_note}\n{yours}".strip()
+            return
+        if owner != DROPPED:  # a conversation that was kept nowhere is never continued: no note waits for it
+            self.undo_notes[owner] = f"{self.undo_notes.get(owner, '')}\n{yours}".strip()
+        if self.agent.messages:
+            theirs = (
+                "[Note from TerminaLLM: the user undid file changes made in another conversation. "
+                f"These files are back to an earlier content, or gone if they had just been created: {files_said}. "
+                "Read them again before relying on their content.]"
+            )
+            self.undo_note = f"{self.undo_note}\n{theirs}".strip()
 
     def save_session(self, summarize: bool) -> Optional[str]:
         """Persist the session. Returns a warning message if the summary failed."""
-        if not self.agent.messages or not self.memory_enabled:
+        # What the session was about: the conversations left with /resume after
+        # something was said in them, each one once, then the one in progress. A
+        # conversation that was only continued, with nothing said, is not this
+        # session's work, unless there is nothing else (as --continue has always done).
+        # (Two conversations that were one until another session continued it are
+        # two here as well: the beginning they share is recorded with each.)
+        said = [message for messages in self.left.values() for message in messages]
+        if self.said_here or not said:
+            said += self.agent.messages
+        if not said or not self.memory_enabled:
             return None
         summary, warning = None, None
         if summarize:
             try:
-                summary = self.client.complete_text(memory.build_summary_prompt(self.agent.messages))
+                summary = self.client.complete_text(memory.build_summary_prompt(said))
             except KeyboardInterrupt:
                 warning = "Summary skipped."
             except Exception as e:  # noqa: BLE001 - saving must not fail because of the summary
                 warning = f"Session saved without a summary: {describe_error(e, self.client.model_id)}"
         if summary:
             memory.add_long_term_entry(summary, str(self.workdir), self.skill_name)
-        memory.close_session(self.session, self.agent.messages, summary or None)
+        memory.close_session(self.session, said, summary or None)
         return warning
 
 
@@ -314,6 +463,71 @@ def export_conversation(state: AppState, name: str = "") -> None:
     )
 
 
+def resume_command(state: AppState, argument: str = "") -> None:
+    """/resume: show the conversations saved for this folder and continue the one
+    chosen. /resume <number> chooses at once; /resume clear forgets the others."""
+    workdir, argument, saving = str(state.workdir), argument.strip(), state.persist_resume
+    if argument.lower() == "clear":
+        # Forgetting is not saving: it is done with the memory turned off too, and
+        # then nothing is kept, since the conversation in progress is not being saved.
+        if state.unsaved:
+            state.checkpoint()  # a save is owed to the one in progress: it is the one to keep
+        removed, stayed = memory.delete_conversations(workdir, keep=state.conversation_id if saving else "")
+        forgotten = f"Saved conversations of this folder forgotten: {removed}."
+        if stayed:
+            ui.print_warning(
+                f"{forgotten} Still there: {stayed}, which could "
+                "not be removed (a file in use by another program?). /resume clear tries again."
+            )
+        elif not removed:
+            ui.print_info("No other saved conversation in this folder.")
+        elif state.unsaved:
+            ui.print_warning(f"{forgotten} The one in progress could not be saved.")
+        elif saving and state.agent.messages:
+            ui.print_success(f"{forgotten} The one in progress is kept.")
+        else:
+            ui.print_success(forgotten)
+        return
+    # The list is read as it is on disk: looking at it changes nothing there, so
+    # the numbers shown stay true until a conversation is chosen or something is said.
+    saved = memory.list_conversations(workdir)
+    off = '"memory_enabled" is false in your settings'
+    if not saved:
+        ui.print_info(
+            "No saved conversation in this folder." if saving
+            else f"No saved conversation in this folder, and none is being saved: {off}."
+        )
+        return
+    if not saving:
+        # What was said on screen is kept nowhere: say what choosing another conversation does to it.
+        lost = " Continuing one of them drops the conversation in progress." if state.said_here else ""
+        ui.print_info(f"{off}: these conversations were saved before, and nothing said now is being saved.{lost}")
+    # The conversation on screen is the one saved under its id only while that copy
+    # is the one this session last read or wrote. Saved since by another session, it
+    # holds what was said there: a conversation to continue, like the others.
+    ours = memory.conversation_mark(workdir, state.conversation_id) == state.conversation_mark
+    current, elsewhere = (state.conversation_id, "") if ours else ("", state.conversation_id)
+    if argument:
+        number = ui.conversation_number(argument)
+    else:
+        ui.print_conversations(saved, current, elsewhere)
+        number = ui.ask_conversation()
+        if number is None:
+            ui.print_info("Nothing changed.")
+            return
+    if not 1 <= number <= len(saved):
+        ui.print_error(f"No conversation has that number. /resume lists them, from 1 to {len(saved)}.")
+        return
+    chosen = saved[number - 1]
+    if chosen["id"] == current:
+        ui.print_info("That is the conversation in progress.")
+        return
+    if state.resume_conversation(chosen["id"], already_last=number == 1):
+        ui.print_success(f"Continuing: {chosen['title']} ({ui.count_messages(state.resumed)}).")
+    else:
+        ui.print_error("That conversation can no longer be read.")
+
+
 def show_client_notices(state: AppState) -> None:
     notices = getattr(state.agent.client, "notices", None)
     while notices:
@@ -329,10 +543,15 @@ def send(
         ui.print_info(f"Context is large ({state.agent.context_tokens:,} tokens): compacting first.")
         compact(state, automatic=True)
 
+    # How the conversation starts is what it is known by in a list. It is taken
+    # from what the user typed, now: a first turn long enough to be compacted
+    # no longer holds it at the end.
+    typed, starts_it = text, not state.agent.messages and not state.conversation_title
     if state.undo_note:
         text = f"{state.undo_note}\n\n{text}"
     state.last_error = ""
-    state.toolbox.changes.begin_turn()
+    state.toolbox.changes.begin_turn(state.conversation_id)
+    before = list(state.agent.messages)
     result: Optional[TurnResult] = None
     try:
         result = state.agent.send(
@@ -346,11 +565,24 @@ def send(
         state.last_error = _describe(e, state)
         ui.print_error(state.last_error)
     finally:
-        state.checkpoint()
+        # A message that fails before any answer is taken back and the history is as it
+        # was. In every other case the conversation went on, whatever its length now.
+        kept = result is not None or state.agent.messages != before
+        if kept:
+            state.said_here, state.just_continued = True, False
+            state.undo_note = ""  # it went with the message
+            if starts_it:
+                state.conversation_title = memory.conversation_title([{"role": "user", "content": [{"text": typed}]}])
+        # A message taken back left nothing new to save. Saving all the same would
+        # make a conversation of its own out of one that another session continued,
+        # with nothing said here. An earlier save that failed is still tried again.
+        if kept or state.unsaved:
+            state.checkpoint()
+            if kept and state.unsaved:
+                state.unsaved_words = True
         show_client_notices(state)
     if result is None:
         return None
-    state.undo_note = ""
 
     if not result.text.strip():
         ui.print_warning("The model returned no text.")
@@ -383,7 +615,12 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
         ui.console.clear()
         state.agent.clear()
         state.undo_note = ""
-        state.checkpoint()
+        state.checkpoint()  # nothing left: the saved copy of this conversation is removed
+        # With no copy left to continue, the model that made its file changes is gone:
+        # an undo of them is not told to it later (see DROPPED).
+        if not state.persist_resume or memory.conversation_mark(str(state.workdir), state.conversation_id) is None:
+            state.toolbox.changes.rename_owner(state.conversation_id, DROPPED)
+        state.new_conversation()
         ui.print_info("Conversation cleared.")
 
     elif verb == "/compact":
@@ -391,6 +628,9 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
 
     elif verb == "/export":
         export_conversation(state, rest)
+
+    elif verb == "/resume":
+        resume_command(state, rest)
 
     elif verb == "/usage":
         total, unpriced = pricing.session_cost(state.agent.usage_by_model, state.prices)
@@ -453,13 +693,8 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
         outcomes = state.toolbox.changes.undo_last()
         ui.print_undo(outcomes)
         undone = [name for name, outcome in outcomes if outcome in ("restored", "removed")]
-        if undone and state.agent.messages:
-            note = (
-                "[Note from TerminaLLM: the user undid your file changes. These files are back "
-                "to what they were before (files you had created are gone): " + ", ".join(undone) + ". "
-                "Read them again before relying on their content.]"
-            )
-            state.undo_note = f"{state.undo_note}\n{note}".strip()
+        if undone:
+            state.note_undo(state.toolbox.changes.last_owner, undone)
 
     elif verb == "/doctor":
         run_doctor(state.cfg, state.workdir, state.client)
@@ -628,6 +863,7 @@ def status_bar(state: AppState) -> str:
         state.client.model_id, state.agent.context_tokens,
         int(state.cfg.get("compact_threshold") or 0), cost,
         state.permissions.plan_mode, state.tools_enabled,
+        messages=len(state.agent.messages) if state.just_continued else 0,
     )
 
 
@@ -644,9 +880,12 @@ def run_turn(text: str, state: AppState, events: AgentEvents) -> None:
     ui.console.print()
 
 
-def run_interactive(saved_cfg: dict, overrides: dict, resume: bool, plan: bool = False) -> int:
+def run_interactive(
+    saved_cfg: dict, overrides: dict, resume: bool, plan: bool = False, pick: bool = False,
+) -> int:
+    """`resume` continues the last conversation of the folder; `pick` shows the saved ones and asks which."""
     permissions = Permissions(prompt=ui.ask_permission, store=PermissionStore(Path.cwd()))
-    state = AppState(saved_cfg, overrides, Path.cwd(), permissions, resume=resume, plan=plan)
+    state = AppState(saved_cfg, overrides, Path.cwd(), permissions, resume=resume and not pick, plan=plan)
     state.toolbox.on_todos = ui.print_todos
     state.sub_events = ui.SubagentEvents()
     events = ui.TerminalEvents()
@@ -667,9 +906,11 @@ def run_interactive(saved_cfg: dict, overrides: dict, resume: bool, plan: bool =
         ui.print_info(f"Skills from your files: {', '.join(custom)}")
     if state.current_skill:
         ui.print_info(f"Active skill: {state.current_skill.icon} {state.current_skill.name}")
-    if resume:
+    if pick:
+        resume_command(state)
+    elif resume:
         if state.resumed:
-            ui.print_success(f"Continuing the last conversation ({state.resumed} messages).")
+            ui.print_success(f"Continuing the last conversation ({ui.count_messages(state.resumed)}).")
         else:
             ui.print_info("No earlier conversation to continue in this folder.")
     report_credentials(state)
@@ -703,7 +944,9 @@ def run_interactive(saved_cfg: dict, overrides: dict, resume: bool, plan: bool =
             else:
                 run_turn(user_input, state, events)
     finally:
-        if state.agent.messages and state.memory_enabled:
+        if state.unsaved:
+            state.checkpoint()  # a save is owed to the conversation on screen: the last occasion
+        if (state.agent.messages or state.left) and state.memory_enabled:
             ui.print_rule()
             ui.print_info("Saving session...")
             try:
@@ -712,7 +955,13 @@ def run_interactive(saved_cfg: dict, overrides: dict, resume: bool, plan: bool =
                 warning = state.save_session(summarize=False) or "Summary skipped."
             if warning:
                 ui.print_warning(warning)
-            ui.print_success("Session saved. Continue it later with: terminallm --continue")
+            if state.unsaved:  # said just above: --continue would not find the conversation as it was left
+                ui.print_success("Session saved.")
+            else:
+                ui.print_success(
+                    "Session saved. Continue it later with: terminallm --continue "
+                    "(or --resume to choose among the conversations of this folder)"
+                )
     return 0
 
 
@@ -889,13 +1138,21 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.command == "update":
             return run_update()
         if args.prompt is not None:
+            if args.pick:
+                # As for any refusal in print mode: the reason on stderr, and the JSON object when asked for.
+                refusal = "--resume asks which conversation to continue: with --print, use --continue."
+                ui.set_console(Console(stderr=True))
+                ui.print_error(refusal)
+                if args.as_json:
+                    print(json_report(None, None, [], refusal), flush=True)
+                return 2
             return run_print(
                 args.prompt, saved_cfg, overrides, args.yes, args.resume, args.plan, args.as_json,
             )
         if args.as_json:
             ui.print_error("--json goes with --print.")
             return 2
-        return run_interactive(saved_cfg, overrides, args.resume, args.plan)
+        return run_interactive(saved_cfg, overrides, args.resume, args.plan, args.pick)
     except hooks.HookConfigError as e:
         # A guard that cannot be read is never skipped: nothing runs until it is fixed.
         ui.print_error(f"{e} Fix or remove the file, then start again.")

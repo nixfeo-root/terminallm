@@ -109,6 +109,7 @@ It asks pypi.org for the latest version and compares it with yours. When a newer
 cd my-project
 terminallm                                   # interactive session in this folder
 terminallm --continue                        # pick up the last conversation in this folder
+terminallm --resume                          # choose among the conversations saved for this folder
 terminallm --model <model-id> --region eu-west-1
 terminallm -p "Summarize what this repo does"          # one prompt, answer on stdout
 terminallm -p "Fix the failing test" --yes             # also allow edits and commands
@@ -118,6 +119,7 @@ terminallm -p "Fix the failing test" --yes             # also allow edits and co
 |---|---|
 | `-p, --print PROMPT` | Run one prompt non-interactively and exit. File changes and shell commands are refused unless `--yes` is given. |
 | `-c, --continue` | Continue the last conversation held in this folder. |
+| `--resume` | Show the conversations saved for this folder and ask which one to continue. |
 | `--yes` | With `--print`: allow file changes and shell commands without asking. |
 | `--json` | With `--print`: write one JSON object on stdout instead of text (below). |
 | `--model`, `--profile`, `--region` | Override the saved setting for this run. |
@@ -160,7 +162,7 @@ Rules saved with `p` live in `~/.terminallm/permissions.json`, keyed by folder, 
 
 ### Undoing changes
 
-`/undo` puts back every file the model changed in the last turn: edited files get their previous content, files it created are removed. Type it again to go one turn further back (up to 20 turns of the current session). A file that changed again since, by you or by a command, is left alone. Only the file tools are covered: what a shell command or an MCP tool did is not undone. The model is told about the undo with your next message.
+`/undo` puts back every file the model changed in the last turn: edited files get their previous content, files it created are removed. Type it again to go one turn further back (up to 20 turns of the current session). A file that changed again since, by you or by a command, is left alone. Only the file tools are covered: what a shell command or an MCP tool did is not undone. The model is told about the undo with your next message in the conversation where it made the change.
 
 ### Plan mode
 
@@ -237,7 +239,7 @@ for banned in ("rm -rf", "git push"):
 
 ### Status line
 
-Under the prompt, one line shows where you are: the model, the size of the conversation and how close it is to automatic compaction, the estimated cost of the session when you set prices, and `plan mode` or `tools off` when they apply. It is there while you type and is updated after each answer.
+Under the prompt, one line shows where you are: the model, the size of the conversation and how close it is to automatic compaction, the estimated cost of the session when you set prices, and `plan mode` or `tools off` when they apply. It is there while you type and is updated after each answer. Right after `--continue` or `/resume` it says `conversation continued` with the number of messages: the size is known once the model has answered.
 
 ### Writing a message
 
@@ -291,6 +293,12 @@ Skills and instruction files are instructions to the model. In a repository you 
 
 The conversation is summarised automatically when it grows past `compact_threshold` tokens (default 100,000; set it below your model's context window, or to 0 to disable). This is checked before each of your messages and between the steps of a long task, which then goes on from the summary. The summary calls are counted in `/usage`. `/compact` does it on demand, and `/compact <focus>` tells the summary what to keep in detail.
 
+### Coming back to a conversation
+
+The ten most recent conversations of a folder are kept. `terminallm --continue` goes on with the last one. `terminallm --resume` lists them, with when each was last used and how it started, and asks which one to continue. Inside a session, `/resume` does the same and `/resume <number>` chooses at once; the conversation you leave stays saved. The conversation you choose becomes the last one, the one `--continue` goes on with. `/clear` removes the saved copy of the conversation in progress, and `/resume clear` forgets the others.
+
+If the same conversation is open in two terminals, or continued in the meantime by a `terminallm --continue -p` run, the first to save it goes on in place: the first to get an answer, or a terminal that chooses it in the list of `/resume` when it is not the most recent one. The other is told the next time it saves (at its own next answer), and goes on from there as a conversation of its own, so that neither replaces the other. (Two answers saved in the very same instant are the exception: the later one can replace the earlier.) `/clear` in one terminal does not remove what the other saved in the meantime. In the list of `/resume`, a conversation that another session went on with is marked as such and can be chosen like the others.
+
 ### Keeping a conversation
 
 `/export` writes the conversation to a Markdown file in the working directory: your messages, the model's answers, the tools it called and the first 2,000 characters of what each one returned. The file is named `terminallm-conversation-<date>-<time>.md`, or what you ask for (`/export notes/review.md`; a folder works too, and `.md` is added to a name that has no extension). An existing file is never replaced, and nothing is written outside the working directory. The file holds what the model read and ran, so look it over before you share or commit it.
@@ -303,6 +311,7 @@ The conversation is summarised automatically when it grows past `compact_thresho
 | `/skill`, `/skill <name>`, `/skill off` | List skills, pin one for the session, unpin |
 | `/compact [focus]` | Replace the conversation with a summary |
 | `/export [file]` | Write the conversation to a Markdown file in the working directory |
+| `/resume [number]`, `/resume clear` | Continue another saved conversation of this folder; forget the others |
 | `/models [filter]` | List models and inference profiles in the region |
 | `/skill custom <prompt>` | One-off custom skill |
 | `/system <prompt>`, `/system off` | Session system prompt |
@@ -328,10 +337,11 @@ The conversation is summarised automatically when it grows past `compact_thresho
 
 - Within a session, the full conversation including tool calls and results stays in context.
 - When a session ends, the model writes a short summary. Summaries are kept **per working directory** and added to the system prompt of later sessions in the same folder.
-- For `terminallm --continue`, the last conversation of each working directory is kept in full, **including tool results** (file contents, command output), in `~/.terminallm/memory/resume/` with owner-only permissions. It is replaced at each turn and deleted by `/clear`.
+- For `--continue` and `/resume`, the ten most recent conversations of each working directory are kept in full, **including tool results** (file contents, command output), in `~/.terminallm/memory/resume/`, each in a file readable by you only (on macOS and Linux; on Windows the files rely on your user folder's protection). The one in progress is replaced at each turn and removed by `/clear`; `/resume clear` removes the others.
 - OAuth tokens of remote MCP servers you signed in to are in `~/.terminallm/mcp-tokens.json`, owner-only; `/mcp logout <name>` removes them.
 - Everything is stored locally in `~/.terminallm/` (override with `TERMINALLM_HOME`). Session history keeps the text of the conversation, not tool results. Conversation content is sent to Amazon Bedrock in your AWS account, and nowhere else.
-- Turn all of this off with `"memory_enabled": false` in `~/.terminallm/config.json`.
+- Turn all of this off with `"memory_enabled": false` in `~/.terminallm/config.json`. No summary, session or conversation is saved from then on; what was saved before stays until you remove it, and `/resume clear` and `/memory clear` still work.
+- What you type at the prompt is kept in `~/.terminallm/input_history`, with ordinary file permissions, for the up-arrow key and the suggestions, whatever the setting above. Delete that file to forget it.
 - `terminallm update` asks pypi.org for the latest version number, only when you type it; the request carries nothing about you, your project or your conversations.
 - `/export` is apart from all of this: it writes a file only when you ask, in the working directory, with ordinary file permissions. The file contains tool results, shortened.
 
@@ -379,7 +389,7 @@ terminallm/
 ├── update.py    # terminallm update: is there a newer version on PyPI
 ├── pricing.py   # cost estimates from your own prices
 ├── hooks.py     # your hooks: commands run before and after tool calls
-├── memory.py    # per-project sessions and summaries
+├── memory.py    # per-project sessions, summaries and saved conversations
 ├── export.py    # /export: the conversation as a Markdown file
 ├── skills.py    # SKILL.md discovery, project instructions, system prompt
 ├── builtin_skills/<name>/SKILL.md

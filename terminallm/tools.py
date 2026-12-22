@@ -162,22 +162,33 @@ class FileChanges:
         # Each turn: path -> (content before the turn, or None if the file did not exist;
         # content after the last change in the turn).
         self._turns: list[dict[Path, tuple[Optional[bytes], bytes]]] = []
+        # For each turn, the conversation it belongs to, as the caller names it: the
+        # model that made a change is the one to tell when that change is undone.
+        self._owners: list[str] = []
+        self.last_owner = ""  # the conversation of the turn undo_last put back
 
-    def begin_turn(self) -> None:
+    def begin_turn(self, owner: str = "") -> None:
         if self._turns and not self._turns[-1]:
+            self._owners[-1] = owner
             return
         self._turns.append({})
+        self._owners.append(owner)
         del self._turns[:-MAX_UNDO_TURNS]
+        del self._owners[:-MAX_UNDO_TURNS]
 
     def record(self, path: Path, before: Optional[bytes], after: bytes) -> None:
         if not self._turns:
-            self._turns.append({})
+            self.begin_turn()
         turn = self._turns[-1]
         first = turn[path][0] if path in turn else before
         turn[path] = (first, after)
 
     def clear(self) -> None:
-        self._turns = []
+        self._turns, self._owners = [], []
+
+    def rename_owner(self, old: str, new: str) -> None:
+        """The conversation named `old` goes on under the name `new`: its turns follow it."""
+        self._owners = [new if owner == old else owner for owner in self._owners]
 
     def undo_last(self) -> list[tuple[str, str]]:
         """Put back the files changed in the most recent turn that changed any.
@@ -188,9 +199,11 @@ class FileChanges:
         """
         while self._turns and not self._turns[-1]:
             self._turns.pop()
+            self._owners.pop()
         if not self._turns:
             return []
         outcomes = []
+        self.last_owner = self._owners.pop()
         for path, (before, after) in reversed(self._turns.pop().items()):
             name = path.relative_to(self.workdir).as_posix()
             try:
