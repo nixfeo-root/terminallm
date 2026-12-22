@@ -103,6 +103,8 @@ terminallm
 | Try | Expect |
 |---|---|
 | `/compact` after a few exchanges | "Conversation compacted"; earlier facts are still known |
+| `/export` after a message that used a tool | A file `terminallm-conversation-<date>-<time>.md` in the folder: your message, the answer, the tool call and its result |
+| `/export` again in the same minute, then `/export ../out.md` | A second file ending in `-2.md`; then a refusal, and nothing written outside the folder |
 | `Fetch https://example.com and give me its title` | Approval prompt naming the site, then "Example Domain" |
 | `Fetch http://localhost:8080` | Refused as a non-public address, with no approval prompt |
 | `Use a sub-agent to find where add is defined` | A `run_subagent` line, indented tool calls, then a short report |

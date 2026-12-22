@@ -283,6 +283,10 @@ Skills and instruction files are instructions to the model. In a repository you 
 
 The conversation is summarised automatically when it grows past `compact_threshold` tokens (default 100,000; set it below your model's context window, or to 0 to disable). This is checked before each of your messages and between the steps of a long task, which then goes on from the summary. The summary calls are counted in `/usage`. `/compact` does it on demand, and `/compact <focus>` tells the summary what to keep in detail.
 
+### Keeping a conversation
+
+`/export` writes the conversation to a Markdown file in the working directory: your messages, the model's answers, the tools it called and the first 2,000 characters of what each one returned. The file is named `terminallm-conversation-<date>-<time>.md`, or what you ask for (`/export notes/review.md`; a folder works too, and `.md` is added to a name that has no extension). An existing file is never replaced, and nothing is written outside the working directory. The file holds what the model read and ran, so look it over before you share or commit it.
+
 ### Commands
 
 | Command | Description |
@@ -290,6 +294,7 @@ The conversation is summarised automatically when it grows past `compact_thresho
 | `/help` | List commands |
 | `/skill`, `/skill <name>`, `/skill off` | List skills, pin one for the session, unpin |
 | `/compact [focus]` | Replace the conversation with a summary |
+| `/export [file]` | Write the conversation to a Markdown file in the working directory |
 | `/models [filter]` | List models and inference profiles in the region |
 | `/skill custom <prompt>` | One-off custom skill |
 | `/system <prompt>`, `/system off` | Session system prompt |
@@ -319,6 +324,7 @@ The conversation is summarised automatically when it grows past `compact_thresho
 - OAuth tokens of remote MCP servers you signed in to are in `~/.terminallm/mcp-tokens.json`, owner-only; `/mcp logout <name>` removes them.
 - Everything is stored locally in `~/.terminallm/` (override with `TERMINALLM_HOME`). Session history keeps the text of the conversation, not tool results. Conversation content is sent to Amazon Bedrock in your AWS account, and nowhere else.
 - Turn all of this off with `"memory_enabled": false` in `~/.terminallm/config.json`.
+- `/export` is apart from all of this: it writes a file only when you ask, in the working directory, with ordinary file permissions. The file contains tool results, shortened.
 
 ## Settings
 
@@ -364,6 +370,7 @@ terminallm/
 ├── pricing.py   # cost estimates from your own prices
 ├── hooks.py     # your hooks: commands run before and after tool calls
 ├── memory.py    # per-project sessions and summaries
+├── export.py    # /export: the conversation as a Markdown file
 ├── skills.py    # SKILL.md discovery, project instructions, system prompt
 ├── builtin_skills/<name>/SKILL.md
 ├── config.py    # ~/.terminallm/config.json

@@ -14,7 +14,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from rich.console import Console
 from rich.prompt import Prompt
 
-from . import __version__, hooks, memory, pricing, ui
+from . import __version__, export, hooks, memory, pricing, ui
 from .agent import Agent, AgentEvents, CompactError, TurnResult
 from .bedrock import BedrockClient, describe_error, visible_text
 from .config import DEFAULT_CONFIG, config_file, load_config, save_config
@@ -296,6 +296,23 @@ def compact(state: AppState, focus: str = "", automatic: bool = False) -> bool:
     return True
 
 
+def export_conversation(state: AppState, name: str = "") -> None:
+    """Write the conversation to a Markdown file in the working directory."""
+    if not state.agent.messages:
+        ui.print_info("Nothing to export yet.")
+        return
+    try:
+        path = export.save(state.agent.messages, state.toolbox, name, model=state.client.model_id)
+    except export.ExportError as e:
+        ui.print_error(str(e))
+        return
+    ui.print_success(f"Conversation exported to {path.relative_to(state.workdir)}")
+    ui.print_info(
+        "It holds what the model read and ran (file contents, command output): "
+        "look it over before you share or commit it."
+    )
+
+
 def show_client_notices(state: AppState) -> None:
     notices = getattr(state.agent.client, "notices", None)
     while notices:
@@ -370,6 +387,9 @@ def handle_command(cmd: str, state: AppState, events: AgentEvents) -> bool:
 
     elif verb == "/compact":
         compact(state, focus=rest)
+
+    elif verb == "/export":
+        export_conversation(state, rest)
 
     elif verb == "/usage":
         total, unpriced = pricing.session_cost(state.agent.usage_by_model, state.prices)

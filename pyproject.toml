@@ -24,6 +24,7 @@ classifiers = [
 dependencies = [
     "boto3>=1.39.0",
     "rich>=13.7.0",
+    "markdown-it-py>=2.2.0",
     "prompt_toolkit>=3.0.43",
     "mcp>=2,<3",
 ]
