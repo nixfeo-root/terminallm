@@ -34,6 +34,7 @@ The virtual environment holds absolute paths: recreate it if the folder is moved
 | `terminallm/hooks.py` | The user's hooks: `hooks.json`, commands run around tool calls |
 | `terminallm/skills.py` | SKILL.md discovery, custom commands, instruction files, system prompt |
 | `terminallm/memory.py` | Per-project sessions, summaries, resume file |
+| `terminallm/export.py` | `/export`: the conversation as a Markdown file in the working directory |
 | `terminallm/ui.py` | All terminal rendering and input (Rich, prompt_toolkit) |
 | `terminallm/builtin_skills/` | Built-in skills, one `SKILL.md` each |
 | `tests/` | pytest; `conftest.py` has the fake Bedrock client |

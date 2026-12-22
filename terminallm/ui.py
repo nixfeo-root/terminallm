@@ -54,7 +54,8 @@ HELP_TEXT = """
   /help               Show this help
   /exit, /quit        Quit (Ctrl+D also works)
   /clear              Clear the screen and the conversation
-  /compact [focus]    Replace the conversation with a summary to free context
+  /compact \\[focus]    Summarise the conversation to free context
+  /export \\[file]      Save the conversation as Markdown in this folder
   /usage              Token usage and current context size
 
 [bold white]Skills[/bold white] (the model loads them by itself when a task matches)
@@ -91,14 +92,14 @@ HELP_TEXT = """
   /setup              Set AWS profile, region and model
   /doctor             Check AWS access, the model and your settings
   /model <id>         Change the Bedrock model
-  /models [filter]    List models and inference profiles in this region
+  /models \\[filter]    List models and inference profiles in this region
   /tokens <n>         Change max output tokens
 
 [bold white]Input[/bold white]
   @path               Attach a file to your message (Tab completes paths)
   Tab                 Complete commands, skill names and @files
   Alt+Enter           New line (or Esc then Enter); pasted text keeps its lines
-  /<name> [args]      Run your own command from .terminallm/commands/<name>.md
+  /<name> \\[args]      Your own command from .terminallm/commands/<name>.md
 
 [dim]Ctrl+C interrupts a response. Use ↑↓ for input history.
 Start with `terminallm --continue` to pick up the last conversation in this folder.[/dim]
@@ -539,6 +540,7 @@ BUILTIN_COMMANDS = {
     "/quit": "Quit",
     "/clear": "Clear the screen and the conversation",
     "/compact": "Replace the conversation with a summary",
+    "/export": "Write the conversation to a Markdown file",
     "/usage": "Token usage and context size",
     "/skill": "List, pin or unpin a skill",
     "/tools": "Enable or disable tools",

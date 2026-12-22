@@ -92,6 +92,15 @@ def test_completion_of_commands_skills_and_files():
     assert complete(completer, "plain text") == []
 
 
+def test_help_shows_the_arguments_written_in_brackets(capsys):
+    """Rich reads [word] as a style tag and prints nothing for it, unless the bracket is escaped."""
+    ui.print_help()
+    captured = capsys.readouterr()
+    printed = captured.out + captured.err  # print mode, used by other tests, moves the console to stderr
+    for hint in ("/compact [focus]", "/export [file]", "/models [filter]", "/<name> [args]"):
+        assert hint in printed
+
+
 def test_file_list_for_completion_skips_ignored_dirs(tmp_path):
     (tmp_path / "a.py").write_text("")
     (tmp_path / "node_modules").mkdir()

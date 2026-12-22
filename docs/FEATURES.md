@@ -1,6 +1,6 @@
 # TerminaLLM: what it does
 
-A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.14.3** (19 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
+A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.15.0** (22 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
 
 ## In one paragraph
 
@@ -62,6 +62,7 @@ File tools cannot leave the folder where TerminaLLM was started.
 |---|---|
 | Automatic compaction | A conversation that grows too large is summarised automatically, including in the middle of a long task, which then continues. |
 | Continue later | `terminallm --continue` picks up the last conversation held in the folder. |
+| Export | `/export` writes the conversation to a Markdown file in the project folder: the messages, the answers, the tools called and a shortened view of what they returned. It never replaces a file. |
 | Project memory | A short summary of each session is kept per folder and given to later sessions there. It can be shown, cleared, or turned off entirely. |
 
 ### Tuned for heavy use
@@ -113,7 +114,7 @@ The suggested values are starting points, not measured optima. A higher `max_tur
 
 ## How far each claim has been checked
 
-"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (193 tests, run on Linux and Windows with Python 3.11 and 3.12 at every change).
+"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (246 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change).
 
 | Area | Automated | Live | Not checked yet |
 |---|---|---|---|
@@ -122,6 +123,7 @@ The suggested values are starting points, not measured optima. A higher `max_tur
 | Hooks | yes | yes | |
 | Sub-agents, task list, skills, custom commands | yes | yes | |
 | Compaction, `--continue`, memory | yes | yes | |
+| `/export` | yes | yes, in a simulated terminal, on a conversation held with Amazon Nova Lite in an earlier real session and resumed with `--continue` (no model answered during the check) | an export in the session where the model answered; a conversation held with the default model; a long conversation; how the file looks on sites that display Markdown |
 | `doctor` | yes | yes (all green, unknown model, unknown profile, a model that never calls tools; the tool check agrees with the agent task on all 15 models below) | streaming refused, tools refused |
 | Cost estimate | yes | yes, with placeholder prices | real prices |
 | Status line | yes | yes, in a simulated terminal | its look in real terminal applications |
