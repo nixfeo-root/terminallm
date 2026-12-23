@@ -21,7 +21,7 @@ from rich.live import Live
 from rich.markdown import Markdown
 from rich.markup import escape
 from rich.panel import Panel
-from rich.prompt import Prompt
+from rich.prompt import InvalidResponse, Prompt
 from rich.rule import Rule
 from rich.segment import Segment
 from rich.spinner import Spinner
@@ -423,7 +423,9 @@ ON_WINDOWS = os.name == "nt"
 def discard_typed_ahead() -> None:
     """Forget the keys typed before a question is shown. An answer has to come
     after its question: Enter pressed while the model was working must not
-    approve what the model then asks for."""
+    approve what the model then asks for. This empties the terminal without
+    looking at what it holds: it is for where those keys cannot be taken instead
+    (take_typed_ahead), a Windows console or a terminal that cannot be read."""
     try:
         if not sys.stdin.isatty():
             return  # a pipe or a file: what it holds was written to be the answer
@@ -440,9 +442,102 @@ def discard_typed_ahead() -> None:
         pass
 
 
+TAKE_QUIET = 0.1  # seconds without a key for the keyboard to be quiet: a long paste arrives in pieces
+TAKE_BYTES = 1_000_000  # how much of what was typed a take keeps: the rest is read and dropped
+TAKE_LOOKS = 50  # how many times a take looks at most: a terminal that is gone always says it can be read
+
+
+def take_typed_ahead(wait: float = 0) -> str:
+    """Take out of the terminal what was typed and not read yet: whole lines and
+    the line not ended yet. It waits `wait` seconds for a first key: with 0 and
+    nothing typed it returns at once. Once something has come it goes on until
+    the keyboard has been quiet for TAKE_QUIET, however long that takes: a
+    terminal holds only so much (about 1,000 characters on macOS), and a paste
+    larger than that arrives in pieces, the next one when room is made. What
+    arrives just as the take ends is taken too when the terminal reports it; a
+    line not ended yet may stay there, in front of what is typed next. When
+    more came than TAKE_BYTES, the text ends with "…". Returns "" on Windows,
+    when the input is not a terminal, and when the terminal cannot be read this
+    way."""
+    return _take(wait)[0]
+
+
+def _take(wait: float = 0) -> tuple[str, bool]:
+    """What take_typed_ahead gives, and whether the terminal was read that way
+    and left with nothing waiting. Where it was not, on Windows or with a
+    terminal that cannot be read or that goes on saying it can be, there is
+    nothing else to do before a question than to empty it."""
+    typed, more, taken = b"", False, False
+    try:
+        if ON_WINDOWS or not sys.stdin.isatty():
+            return "", False
+        import select
+        import termios
+
+        fd = sys.stdin.fileno()
+        before = termios.tcgetattr(fd)
+        reading = termios.tcgetattr(fd)
+        # Without line mode a line not ended yet can be read too; without echo the
+        # rest of a paste is not printed over what is on screen.
+        reading[3] &= ~(termios.ICANON | termios.ECHO)
+        reading[6][termios.VMIN], reading[6][termios.VTIME] = 0, 0  # a read never waits
+        some = False  # something has come: from then on the wait is for the keyboard to be quiet
+        for _ in range(TAKE_LOOKS):
+            try:
+                termios.tcsetattr(fd, termios.TCSANOW, reading)  # not TCSAFLUSH: that throws the text away
+                while select.select([fd], [], [], TAKE_QUIET if some else wait)[0]:
+                    piece = os.read(fd, 65536)
+                    if not piece:
+                        break  # the terminal is gone
+                    some = True
+                    room = max(0, TAKE_BYTES - len(typed))
+                    typed, more = typed + piece[:room], more or len(piece) > room
+            finally:
+                termios.tcsetattr(fd, termios.TCSANOW, before)
+            # Line mode is back, and what arrived since the last look above is in the terminal.
+            # Linux would give it to the next reader in one piece, and a reader keeps for itself
+            # what it was given beyond its first line, where no take sees it. So one more look:
+            # what the terminal reports then is taken as well, and nothing is emptied without
+            # being seen. A line not ended yet is not reported in line mode (seen on macOS): it
+            # stays, is echoed, and is read in front of what is typed next, so that the whole line
+            # is judged, like a key pressed just before the question.
+            if not select.select([fd], [], [], 0)[0]:
+                taken = True
+                break
+    except Exception:  # noqa: BLE001 - a terminal that cannot be read this way is emptied as before
+        pass
+    try:
+        text = typed.decode(sys.stdin.encoding or "utf-8", "replace")
+    except Exception:  # noqa: BLE001 - an input that does not say how it is written
+        text = typed.decode("utf-8", "replace")
+    return text + ("…" if more else ""), taken
+
+
+_NOT_AN_ANSWER = (  # on a line of its own: the terminal may have printed part of the paste, up to anywhere
+    "\n[dim]That line came with more text right behind it, as in a paste: "
+    "it is not an answer, and that text was discarded.[/dim]"
+)
+
+
+class _NotAChoice(Exception):
+    """The line read is none of the question's choices. It holds what rich says of such a line."""
+
+
+class _Question(Prompt):
+    """A question that is read once. When the line read is none of its choices,
+    what that line was, a wrong key or a line of a paste, is for the caller to say."""
+
+    def on_validate_error(self, value: str, error: InvalidResponse) -> None:
+        raise _NotAChoice(error)
+
+
 def ask_permission(req: ApprovalRequest) -> str:
-    """Show what a tool wants to do and ask. Returns "yes", "no" or "always".
-    Only what is typed once the question is on screen counts as the answer."""
+    """Show what a tool wants to do and ask. Returns "yes", "no", "always" or
+    "project". What was typed before the question does not answer it. Where the
+    terminal can be read without line mode, so not on Windows, neither does a
+    line with more text right behind it, as in a paste: only a line typed by
+    itself is an answer. An input that is not a terminal answers as it is
+    written."""
     console.print()
     console.print(Panel(
         Syntax(req.preview or " ", req.lexer, theme="ansi_dark", word_wrap=True),
@@ -460,8 +555,22 @@ def ask_permission(req: ApprovalRequest) -> str:
             "p = always in this project (saved)"
         )
     try:
-        discard_typed_ahead()
-        answer = Prompt.ask(label, choices=choices, default="y" if req.default else "n", console=console)
+        while True:
+            # The question is asked once the keyboard is quiet: what was typed before it, a paste
+            # still arriving included, is taken. What comes after that is read with the answer and
+            # judged with it: nothing is thrown away unseen. Where nothing can be taken, as on
+            # Windows, the terminal is emptied before each asking, which is all that is done there.
+            if not _take()[1]:
+                discard_typed_ahead()
+            try:
+                answer = _Question.ask(label, choices=choices, default="y" if req.default else "n", console=console)
+            except _NotAChoice as wrong:
+                # A line of a paste when more text is right behind it; a wrong key otherwise.
+                console.print(_NOT_AN_ANSWER if take_typed_ahead(TAKE_QUIET).strip() else wrong.args[0])
+                continue
+            if not take_typed_ahead(TAKE_QUIET).strip():
+                break  # nothing right behind the answer: a person typed it
+            console.print(_NOT_AN_ANSWER)
     except EOFError:
         return "no"
     return {"y": "yes", "a": "always", "p": "project"}.get(answer, "no")

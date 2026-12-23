@@ -1,6 +1,7 @@
 import atexit
 import os
 import shutil
+import sys
 import tempfile
 
 import pytest
@@ -112,6 +113,37 @@ def isolated_home(tmp_path):
     used = os.environ.get("TERMINALLM_HOME")
     os.environ["TERMINALLM_HOME"] = before
     assert used == home, "a test changed TERMINALLM_HOME: it may have used another settings folder"
+
+
+class NotATerminal:
+    """The developer's terminal as a test sees it. It can still be read, which a
+    debugger needs; it does not say it is a terminal, so the tool leaves the keys
+    typed there, and its modes, alone."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def isatty(self) -> bool:
+        return False
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+@pytest.fixture(autouse=True)
+def the_real_keyboard_is_never_taken():
+    """With `pytest -s` the input is the developer's own terminal: no test may take
+    what is typed there, or change its modes. A test that needs a terminal makes one.
+    Put in place directly, for the reason given in isolated_home."""
+    before = sys.stdin
+    try:
+        a_terminal = before.isatty()
+    except (AttributeError, ValueError):
+        a_terminal = False
+    if a_terminal:
+        sys.stdin = NotATerminal(before)
+    yield
+    sys.stdin = before
 
 
 @pytest.fixture(autouse=True)

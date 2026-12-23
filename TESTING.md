@@ -5,7 +5,7 @@
 ```bash
 source .venv/bin/activate
 ruff check .
-pytest                      # whole suite, a few seconds, no AWS or network
+pytest                      # whole suite, about half a minute, no AWS or network
 pytest tests/test_agent.py  # one file
 pytest -k compact           # tests whose name contains "compact"
 ```
@@ -75,7 +75,8 @@ terminallm
 |---|---|
 | `Fix the bug in calc.py`, and press Enter twice before the diff panel appears | A diff panel, then `Allow?` with y / n / a / p, which waits: the two Enter are not taken as its answer |
 | Answer `n` | File unchanged; the model says it was refused |
-| Ask again, answer `y` | File fixed |
+| Ask again, and before the diff panel appears paste about a hundred lines of text with an empty line among them (macOS, Linux) | `Allow?` waits: no line of the paste is taken as its answer, and the file is unchanged. The start of the paste shows on screen, and a line `That line came with more text right behind it…` may appear: both are expected |
+| Answer `y` | File fixed |
 | `Run wc -l notes.txt`, answer `a` | Runs; `Run wc -l calc.py` is then not asked (same first two words) |
 | `Run python3 -c "import calc; print(calc.add(2,3))"` | Only y / n offered: commands with `;`, `(`, `|` and the like cannot be always-allowed |
 | Answer `p` on a later prompt, quit, restart, `/permissions` | The rule is listed as saved for this project |

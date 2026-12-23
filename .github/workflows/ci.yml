@@ -11,6 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25  # a run that goes on is stuck: the suite takes a minute, a quarter of an hour if every terminal test is left waiting
     strategy:
       fail-fast: false
       matrix:

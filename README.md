@@ -160,6 +160,8 @@ Each approval prompt offers four answers:
 
 In a terminal, keys pressed before a question is printed are discarded: Enter typed while the model was working does not answer it. A key pressed once the question is there counts, and Enter alone gives the default answer, shown in parentheses at the end of the question: yes for a file change, a page fetch and an MCP tool call, no for a shell command and for a server proposed by a project. When several questions follow one another, answer them one at a time. When the input is not a terminal (a pipe, `ssh` without `-t`), nothing is discarded.
 
+On macOS and Linux a paste does not answer a question either. A terminal holds only so much typed text (about 1,000 characters on macOS), so a long paste made while the model was working is still arriving when the question comes. When something was typed, TerminaLLM asks only once the keyboard has been quiet for a tenth of a second. And an answer counts only if no text follows it within a tenth of a second: a line with more text right behind it is a line of a paste, the question says so and is asked again. What was typed or pasted that way is discarded. This rests on timing: text that arrives in pieces about a tenth of a second apart or more, as over a slow connection, can still answer when one of its lines arrives by itself.
+
 Rules saved with `p` live in `~/.terminallm/permissions.json`, keyed by folder, never inside the project, so a repository you clone cannot grant itself anything. They also apply to `--print` runs in that folder.
 
 ### Undoing changes

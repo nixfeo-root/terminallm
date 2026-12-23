@@ -1,6 +1,6 @@
 # TerminaLLM: what it does
 
-A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.17.1** (22 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
+A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.17.2** (23 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
 
 ## In one paragraph
 
@@ -40,7 +40,7 @@ File tools cannot leave the folder where TerminaLLM was started.
 
 | Capability | What the user gets |
 |---|---|
-| Approvals | Four answers to each request: yes once, no, always for this session, always for this project. Rules are listed and removed with `/permissions`. In a terminal, keys typed before an approval question is printed are discarded, so Enter typed while the model was working does not answer it. |
+| Approvals | Four answers to each request: yes once, no, always for this session, always for this project. Rules are listed and removed with `/permissions`. In a terminal, keys typed before an approval question is printed are discarded, so Enter typed while the model was working does not answer it. On macOS and Linux a line of a paste does not answer it either: the question is asked once the keyboard is quiet, and a line with more text right behind it is not an answer (the limit is under "What not to claim"). |
 | Plan mode | `/plan`: the model investigates and proposes a plan, and cannot change any file until the user turns plan mode off. |
 | Undo | `/undo` puts back the files the model changed in the last turn, and again to go further back (20 turns of the session). |
 | Hooks | The user's own commands run before or after tool calls: a guard that refuses `rm -rf` or `git push` whatever the model says, a linter after each edit, a log. A guard that fails blocks the call; it is never skipped silently. |
@@ -115,12 +115,13 @@ The suggested values are starting points, not measured optima. A higher `max_tur
 
 ## How far each claim has been checked
 
-"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (434 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change; 8 of them need a pseudo-terminal and are skipped on Windows).
+"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (518 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change; 81 of them need a pseudo-terminal and are skipped on Windows).
 
 | Area | Automated | Live | Not checked yet |
 |---|---|---|---|
 | File tools, shell, approvals, plan mode | yes | yes | |
 | Keys typed before an approval question do not answer it (0.17.1) | yes | yes on macOS, in a simulated terminal, without a model answering: the tool's own question with keys typed before it appeared; a session started in a project that proposes an MCP server, with `y` and Enter typed ahead; a session with a stand-in for the model, with Enter pressed twice while it worked, before a file change | Windows, where the tests use a simulated console; the question that follows a request of a real model |
+| A line of a paste does not answer an approval question (0.17.2, macOS and Linux) | yes | yes on macOS, in a simulated terminal where a program stands in for the terminal application, without a model answering: the tool's own question after a paste of up to 20,000 characters with an empty line in it, and with text given a line or a key at a time; sessions with a stand-in for the model and a paste of 3,000 characters, made while it worked or once the question was on screen, before a file change | a real terminal application; Linux beyond the automated tests; Windows, where a paste is not looked for: the console is only emptied before the question, and again each time it is asked again |
 | Undo | yes | yes | |
 | Hooks | yes | yes | |
 | Sub-agents, task list, skills, custom commands | yes | yes | |
@@ -171,6 +172,7 @@ Not checked, because the test account may not call them: Anthropic Claude, OpenA
 - **Not "secure" or "sandboxed" without the caveat.** Shell commands run in a real shell with the user's rights; the protection is that each one is shown and approved, plus the user's own guard hooks. `--yes` removes the approval step.
 - **Not "works with every Bedrock model".** It has been run on 13 models from 9 providers (table above), each with one small task, not a long working session. Some models cannot do file and shell work at all (Gemma 3 never calls a tool), and several families have not been tried.
 - **Not "Windows supported" without nuance.** The test suite passes there; nobody has used it interactively on Windows yet.
+- **Not "nothing but your own key can approve".** On macOS and Linux a line of a paste is not taken as an answer when the rest of the paste follows within a tenth of a second. Text that arrives in pieces about that far apart or more, as over a slow connection, can still answer; a key pressed once the question is shown counts, and so does one pressed in the instant before; Enter alone gives the default answer; and on Windows a paste is not looked for at all.
 - **Do not show `pip install terminallm` alone as the install line.** It fails on a Mac out of the box (Python 3.9). Lead with the uv way.
 - **No Bedrock Guardrails support.** Considered, not built.
 - **Undo is not a time machine.** It covers files changed through the file tools during the current session, not what a shell command or an MCP tool did.
