@@ -1,6 +1,6 @@
 # TerminaLLM: when it does not work
 
-A guide for whoever answers "it doesn't work": support, or the user themselves. It covers version 0.17.0.
+A guide for whoever answers "it doesn't work": support, or the user themselves. It covers version 0.17.1.
 
 Almost every first-run problem is one of two things: the install (Python too old, command not found) or the AWS side (no credentials, or credentials that may not call the model). TerminaLLM itself stores no AWS key and has no account system, so there is nothing to reset on our side.
 
@@ -73,6 +73,9 @@ A case seen for real: a Bedrock API key failed with `bedrock:CallWithBearerToken
 | `/resume clear` answers `Still there: 1, which could not be removed` (0.17.0 or newer) | The file of that conversation could not be deleted. Windows refuses to delete a file that another program has open at that moment (a second TerminaLLM, an antivirus, a sync tool) | `/resume clear` again |
 | After updating to 0.17.0, `/resume` lists the same conversation several times, a little longer each time | A session of the older version was still open in that folder: it goes on writing its single file, which 0.17.0 takes over as one more conversation each time it has changed | Close the session of the older version. `/resume clear` forgets those copies, with the other saved conversations of the folder |
 | After updating to 0.17.0, an older version of TerminaLLM no longer finds the conversation for `--continue` | 0.17.0 keeps up to ten conversations per folder, each in its own file, and takes over the single file the older version kept | Use 0.17.0 or newer: `terminallm --continue` or `terminallm --resume` |
+| A key pressed while the model was working did not answer the `Allow?` question (0.17.1 or newer) | Meant so: in a terminal, keys typed before a question is printed are discarded | Answer again once the question is shown |
+| A file change was applied, a page fetched, a command run or a project's MCP server started although nothing was answered after the question (0.17.0 or older) | Keys typed before the question appeared were taken as its answer: Enter alone for a file change, a page or an MCP tool call, `y` and Enter for a command or a server | Update to 0.17.1 or newer. Enter alone still gives the default answer once a question is shown: answer one question at a time |
+| A script that drives TerminaLLM through a terminal (expect, tmux send-keys) waits for ever at an approval question (0.17.1 or newer) | It sent its answer before the question was printed, and that answer was discarded | Make the script wait for `Allow?` before it answers |
 | `Response cut off at the output limit` | The answer was longer than `max_tokens` | `/tokens <n>` with a larger number |
 | The model says a change or a command was refused | The user answered `n`, plan mode is on, a `--print` run was started without `--yes`, or one of their own hooks blocked it | Expected behaviour. `/plan off`, `/permissions`, `/hooks` show the state |
 | TerminaLLM refuses to start, naming `hooks.json` | Their hooks file is invalid; a guard is never skipped silently | Fix or remove `~/.terminallm/hooks.json` |

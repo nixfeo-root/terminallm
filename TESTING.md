@@ -73,7 +73,7 @@ terminallm
 
 | Try | Expect |
 |---|---|
-| `Fix the bug in calc.py` | A diff panel, then `Allow?` with y / n / a / p |
+| `Fix the bug in calc.py`, and press Enter twice before the diff panel appears | A diff panel, then `Allow?` with y / n / a / p, which waits: the two Enter are not taken as its answer |
 | Answer `n` | File unchanged; the model says it was refused |
 | Ask again, answer `y` | File fixed |
 | `Run wc -l notes.txt`, answer `a` | Runs; `Run wc -l calc.py` is then not asked (same first two words) |
