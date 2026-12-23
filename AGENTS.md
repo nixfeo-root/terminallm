@@ -53,7 +53,7 @@ The virtual environment holds absolute paths: recreate it if the folder is moved
 
 ## Conventions
 
-- New behaviour comes with a test. Tests never call AWS: use `make_client` from `tests/conftest.py`. The autouse fixture points `TERMINALLM_HOME` at a temporary folder; never touch the real one. To limit a patch to part of a test, use `with monkeypatch.context()`, never `monkeypatch.undo()`, which also undoes what fixtures set. Loading `tests/conftest.py`, from a script of your own too, points `TERMINALLM_HOME` and the home folder at a temporary folder for the run.
+- New behaviour comes with a test. Tests never call AWS: use `make_client` from `tests/conftest.py`. The autouse fixture points `TERMINALLM_HOME` at a temporary folder; never touch the real one. To limit a patch to part of a test, use `with monkeypatch.context()`, never `monkeypatch.undo()`, which also undoes what fixtures set. Loading `tests/conftest.py`, from a script of your own too, points `TERMINALLM_HOME` and the home folder at a temporary folder for the run. The suite hides the real terminal from the code under test, with `pytest -s` too: a test that needs a keyboard makes a pseudo-terminal of its own, as `tests/test_approval_prompt.py` does, and is skipped on Windows.
 - Adding a tool: spec + `ToolBox` method + registration in `ToolBox.__init__`, raise `ToolError` for failures, document it in the README tools table.
 - UI text lives in `ui.py`; `tools.py` and `agent.py` do not print.
 - New dependencies and changes to file formats under `~/.terminallm` are discussed first.
