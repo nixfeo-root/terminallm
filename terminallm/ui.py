@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 import webbrowser
 from pathlib import Path
 from typing import Callable, Optional
@@ -415,8 +417,32 @@ class TerminalEvents(AgentEvents):
 
 # ── Permission prompt ────────────────────────────────────────────────────────
 
+ON_WINDOWS = os.name == "nt"
+
+
+def discard_typed_ahead() -> None:
+    """Forget the keys typed before a question is shown. An answer has to come
+    after its question: Enter pressed while the model was working must not
+    approve what the model then asks for."""
+    try:
+        if not sys.stdin.isatty():
+            return  # a pipe or a file: what it holds was written to be the answer
+        if ON_WINDOWS:
+            import msvcrt
+
+            while msvcrt.kbhit():
+                msvcrt.getwch()
+        else:
+            import termios
+
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+    except Exception:  # noqa: BLE001 - whatever the terminal answers, the question is still asked
+        pass
+
+
 def ask_permission(req: ApprovalRequest) -> str:
-    """Show what a tool wants to do and ask. Returns "yes", "no" or "always"."""
+    """Show what a tool wants to do and ask. Returns "yes", "no" or "always".
+    Only what is typed once the question is on screen counts as the answer."""
     console.print()
     console.print(Panel(
         Syntax(req.preview or " ", req.lexer, theme="ansi_dark", word_wrap=True),
@@ -434,6 +460,7 @@ def ask_permission(req: ApprovalRequest) -> str:
             "p = always in this project (saved)"
         )
     try:
+        discard_typed_ahead()
         answer = Prompt.ask(label, choices=choices, default="y" if req.default else "n", console=console)
     except EOFError:
         return "no"

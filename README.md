@@ -158,6 +158,8 @@ Each approval prompt offers four answers:
 
 "This kind of action" is all file changes, one shell command prefix (`git status`, `pytest`), one website, or one MCP tool. Commands containing shell operators (`;`, `|`, `&&`, `$(...)`) are always asked individually. `/permissions` lists the rules, `/permissions clear` removes them.
 
+In a terminal, keys pressed before a question is printed are discarded: Enter typed while the model was working does not answer it. A key pressed once the question is there counts, and Enter alone gives the default answer, shown in parentheses at the end of the question: yes for a file change, a page fetch and an MCP tool call, no for a shell command and for a server proposed by a project. When several questions follow one another, answer them one at a time. When the input is not a terminal (a pipe, `ssh` without `-t`), nothing is discarded.
+
 Rules saved with `p` live in `~/.terminallm/permissions.json`, keyed by folder, never inside the project, so a repository you clone cannot grant itself anything. They also apply to `--print` runs in that folder.
 
 ### Undoing changes

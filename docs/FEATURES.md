@@ -1,6 +1,6 @@
 # TerminaLLM: what it does
 
-A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.17.0** (22 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
+A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.17.1** (22 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
 
 ## In one paragraph
 
@@ -40,7 +40,7 @@ File tools cannot leave the folder where TerminaLLM was started.
 
 | Capability | What the user gets |
 |---|---|
-| Approvals | Four answers to each request: yes once, no, always for this session, always for this project. Rules are listed and removed with `/permissions`. |
+| Approvals | Four answers to each request: yes once, no, always for this session, always for this project. Rules are listed and removed with `/permissions`. In a terminal, keys typed before an approval question is printed are discarded, so Enter typed while the model was working does not answer it. |
 | Plan mode | `/plan`: the model investigates and proposes a plan, and cannot change any file until the user turns plan mode off. |
 | Undo | `/undo` puts back the files the model changed in the last turn, and again to go further back (20 turns of the session). |
 | Hooks | The user's own commands run before or after tool calls: a guard that refuses `rm -rf` or `git push` whatever the model says, a linter after each edit, a log. A guard that fails blocks the call; it is never skipped silently. |
@@ -115,11 +115,12 @@ The suggested values are starting points, not measured optima. A higher `max_tur
 
 ## How far each claim has been checked
 
-"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (417 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change).
+"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (434 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change; 8 of them need a pseudo-terminal and are skipped on Windows).
 
 | Area | Automated | Live | Not checked yet |
 |---|---|---|---|
 | File tools, shell, approvals, plan mode | yes | yes | |
+| Keys typed before an approval question do not answer it (0.17.1) | yes | yes on macOS, in a simulated terminal, without a model answering: the tool's own question with keys typed before it appeared; a session started in a project that proposes an MCP server, with `y` and Enter typed ahead; a session with a stand-in for the model, with Enter pressed twice while it worked, before a file change | Windows, where the tests use a simulated console; the question that follows a request of a real model |
 | Undo | yes | yes | |
 | Hooks | yes | yes | |
 | Sub-agents, task list, skills, custom commands | yes | yes | |
