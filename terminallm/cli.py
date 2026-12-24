@@ -83,6 +83,9 @@ class AppState:
         self.tools_enabled: bool = bool(self.cfg.get("tools_enabled", True))
         self.prices, self.price_problems = pricing.parse_prices(self.cfg.get("prices"))
         self.last_error = ""  # why the last message failed, for --json
+        # False after a turn that failed, was interrupted or cut short: what was typed
+        # meanwhile is then not sent by itself (ui.TypedAhead.collect).
+        self.ended_well = True
         self.undo_note = ""  # told to the model with the next message, after /undo
         self.memory_enabled: bool = bool(self.cfg.get("memory_enabled", True))
         self.persist_resume = persist_resume and self.memory_enabled
@@ -809,6 +812,7 @@ def run_setup(state: AppState) -> None:
         "(SSO, profiles, environment variables, roles)."
     )
     current = state.cfg
+    ui.before_question()
     profile = Prompt.ask(
         "AWS profile (empty = default credential chain)",
         default=current.get("profile") or "", console=ui.console,
@@ -867,6 +871,13 @@ def status_bar(state: AppState) -> str:
     )
 
 
+def ended_normally(result: Optional[TurnResult]) -> bool:
+    """The answer came to its end by itself, with something said: no failure, no
+    interruption, nothing cut or withheld. A turn stopped at the step limit ends
+    on a tool call, not on an answer."""
+    return result is not None and result.stop_reason in ("end_turn", "stop_sequence") and bool(result.text.strip())
+
+
 def run_turn(text: str, state: AppState, events: AgentEvents) -> None:
     ui.console.print()
     text, attached, images = state.toolbox.expand_mentions(text)
@@ -874,6 +885,7 @@ def run_turn(text: str, state: AppState, events: AgentEvents) -> None:
         ui.print_info(f"Attached {path}")
     ui.console.print(f"[bold cyan]● {state.cfg['model_id']}[/bold cyan]")
     result = send(text, state, events, attachments=images)
+    state.ended_well = ended_normally(result)
     if result is not None:
         price = state.prices.get(state.client.model_id)
         ui.print_usage(result.usage, cost=pricing.cost(result.usage, price) if price else None)
@@ -921,17 +933,23 @@ def run_interactive(
     try:
         while True:
             try:
+                # What was typed while the tool was busy: one plain line is sent, anything else waits for Enter.
+                typed, send_now, why = ui.typed_ahead.collect(may_send=state.ended_well)
+                state.ended_well = True  # a command leaves it so; a turn says how it ended
+                ui.print_typed_ahead(why)
                 user_input = prompt_session.prompt(
                     ui.get_prompt_text(state.skill_name, state.permissions.plan_mode),
                     bottom_toolbar=lambda: status_bar(state),
+                    default=typed, accept_default=send_now,
                 )
             except KeyboardInterrupt:
+                ui.typed_ahead.forget()  # what was typed ahead and still waited goes with the line
                 ui.print_warning("Ctrl+C: type /exit (or Ctrl+D) to quit.")
                 continue
             except EOFError:
                 break
 
-            user_input = user_input.strip()
+            user_input = ui.typed_ahead.first_line(user_input).strip()
             if not user_input:
                 continue
             if user_input == "/paste":

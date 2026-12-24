@@ -5,7 +5,7 @@
 ```bash
 source .venv/bin/activate
 ruff check .
-pytest                      # whole suite, about half a minute, no AWS or network
+pytest                      # whole suite, under a minute, no AWS or network
 pytest tests/test_agent.py  # one file
 pytest -k compact           # tests whose name contains "compact"
 ```
@@ -75,8 +75,9 @@ terminallm
 |---|---|
 | `Fix the bug in calc.py`, and press Enter twice before the diff panel appears | A diff panel, then `Allow?` with y / n / a / p, which waits: the two Enter are not taken as its answer |
 | Answer `n` | File unchanged; the model says it was refused |
-| Ask again, and before the diff panel appears paste about a hundred lines of text with an empty line among them (macOS, Linux) | `Allow?` waits: no line of the paste is taken as its answer, and the file is unchanged. The start of the paste shows on screen, and a line `That line came with more text right behind it…` may appear: both are expected |
-| Answer `y` | File fixed |
+| Ask again, and before the diff panel appears type `then run the tests` and Enter (macOS, Linux) | Under the panel: `Typed before this question: not its answer, kept for the input line: then run the tests`. `Allow?` waits. Answer `n`: when the turn ends the line is in the input line, not sent. Ctrl+C drops it before the next step |
+| Ask again, and before the diff panel appears paste about a hundred lines of text with an empty line among them (macOS, Linux) | `Allow?` waits: no line of the paste is taken as its answer, and the file is unchanged. The start of the paste shows on screen, and a line `That line came with more text right behind it…` may appear: both are expected, and so is `Typed before this question: … (+99 lines)` under the panel. When the turn ends the pasted text is in the input line |
+| Answer `y` | File fixed. The pasted text is now in the input line, under `Typed ahead and not sent: it was typed before or at a question` (scroll up to see that line: the pasted text fills the window): Ctrl+C drops it |
 | `Run wc -l notes.txt`, answer `a` | Runs; `Run wc -l calc.py` is then not asked (same first two words) |
 | `Run python3 -c "import calc; print(calc.add(2,3))"` | Only y / n offered: commands with `;`, `(`, `|` and the like cannot be always-allowed |
 | Answer `p` on a later prompt, quit, restart, `/permissions` | The rule is listed as saved for this project |
@@ -98,6 +99,11 @@ terminallm
 | Type `/co` then Tab | Completion menu (`/compact`, `/config`) |
 | Type `explain @ca` then Tab | Completes to `@calc.py`; sending shows "Attached calc.py" |
 | Alt+Enter | New line in the same message |
+| Ask for a long essay; while it is written, type `and now a shorter one` and Enter (macOS, Linux) | When the essay ends: `Typed ahead, sent now:`, the line, and the model answers it. While you typed, your keys showed up in the essay: expected |
+| Ask for a long essay; while it is written, type two lines, each with Enter | When the essay ends both are in the input line, under `Typed ahead and not sent: several lines make one message`. Enter sends them as one message |
+| Ask for a long essay; while it is written, type `/clear` and Enter | The essay stays on screen and `/clear` waits in the input line under `a command is not run by itself`. Enter runs it |
+| Ask for a long essay; while it is written, paste about a hundred lines | Nothing is sent: one text waits in the input line. Ctrl+C drops it |
+| Ask for a long essay, type `and then?` and Enter, then Ctrl+C before the essay ends | "Interrupted", and an empty input line: the line the terminal was holding went with Ctrl+C |
 | Create `.terminallm/commands/hello.md` containing `Say hello to $ARGUMENTS.`, then `/hello Bob` | The model greets Bob |
 
 ### Skills and instructions

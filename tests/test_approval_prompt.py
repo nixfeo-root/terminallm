@@ -84,13 +84,13 @@ def shown() -> str:
     return ui.console.file.getvalue()
 
 
-def keys_after_each_question(monkeypatch, master, *keys: bytes) -> list:
+def keys_after_each_question(monkeypatch, master, *keys: bytes, question: str = "Allow?") -> list:
     """Each time the tool reads an answer, the next of these is typed first: the question has
     been printed by then, so they are typed once it is asked."""
     left, real, reads = list(keys), input, []
 
     def the_keys_are_typed_then_the_line_is_read(*prompt):
-        reads.append(shown().count("Allow?"))
+        reads.append(shown().count(question))
         assert reads[-1] == len(reads), "an answer was read before its question was printed"
         if left:
             os.write(master, left.pop(0))
@@ -239,7 +239,7 @@ def test_the_keyboard_is_taken_before_the_question_and_looked_at_again_behind_th
     printed, steps = io.StringIO(), []
     monkeypatch.setattr(ui, "console", Console(file=printed, width=80))
     monkeypatch.setattr(
-        ui, "_take", lambda wait=0: steps.append(("take", wait, printed.getvalue())) or ("", could_be_read),
+        ui, "_take", lambda wait=0: steps.append(("take", wait, printed.getvalue())) or ("", could_be_read, False),
     )
     monkeypatch.setattr(ui, "discard_typed_ahead", lambda: steps.append(("discard", 0, printed.getvalue())))
     monkeypatch.setattr(Prompt, "ask", lambda *args, **kwargs: steps.append(("ask", 0, "")) or "n")
@@ -283,14 +283,16 @@ def test_the_question_is_asked_once_the_keyboard_is_quiet(terminal, monkeypatch)
 
 
 @POSIX
-@pytest.mark.parametrize("request_, begins, then, said", [
-    (WRITE, b"a line of text\n", b"\n", A_WRONG_KEY),  # then an empty line: Enter alone, yes for a file change
-    (SERVER, b"a line of text\n", b"y\n", A_PASTE),
-    (WRITE, b"half a li", b"\n", A_WRONG_KEY),  # a line not ended yet, then Enter: read whole it is no answer
-    (SERVER, b"half a li", b"y\n", A_WRONG_KEY),
+@pytest.mark.parametrize("request_, begins, then, said, kept", [
+    # Then an empty line: Enter alone, yes for a file change. A line that is no answer, with
+    # nothing but Enter behind it, is a wrong key: nothing of it is kept.
+    (WRITE, b"a line of text\n", b"\n", A_WRONG_KEY, ""),
+    (SERVER, b"a line of text\n", b"y\n", A_PASTE, "a line of text\ny"),  # text behind it: all of it is kept
+    (WRITE, b"half a li", b"\n", A_WRONG_KEY, ""),  # a line not ended yet, then Enter: read whole it is no answer
+    (SERVER, b"half a li", b"y\n", A_WRONG_KEY, ""),
 ])
 def test_text_that_begins_just_before_the_question_is_printed_is_read_whole(
-    terminal, monkeypatch, request_, begins, then, said,
+    terminal, monkeypatch, request_, begins, then, said, kept,
 ):
     """Nothing typed is thrown away unseen. Here text begins after the last look at the keyboard,
     and its last piece reads as an answer by itself: the first piece is still in the terminal
@@ -300,6 +302,7 @@ def test_text_that_begins_just_before_the_question_is_printed_is_read_whole(
     left = keys_after_each_question(monkeypatch, master, then, b"p\n")
     assert ui.ask_permission(request_) == "project"
     assert begun == [] and left == [] and shown().count("Allow?") == 2 and shown().count(said) == 1
+    assert ui.typed_ahead.collect(True) == (kept, False, "question" if kept else "")
 
 
 @POSIX
@@ -323,13 +326,59 @@ def test_an_answer_with_text_right_behind_it_does_not_count(terminal, monkeypatc
 @POSIX
 @pytest.mark.parametrize("behind", [b"\n" * 50 + b"more text of a paste\n", b"\n" * 50])
 def test_an_answer_with_more_behind_it_than_a_take_keeps_does_not_count(terminal, monkeypatch, behind):
-    """What is kept of the text behind the answer is blank, empty lines: the rest is not looked at,
-    so it is not taken for Enter pressed again."""
+    """What is kept of what came behind the answer is blank, empty lines: the rest is not looked
+    at, so it is not taken for Enter pressed again. Nothing of it is text to keep."""
     master, slave = terminal
     monkeypatch.setattr(ui, "TAKE_BYTES", 20)
     left = keys_after_each_question(monkeypatch, master, b"\n" + behind, b"p\n")
     assert ui.ask_permission(WRITE) == "project"
     assert left == [] and shown().count(A_PASTE) == 1 and shown().count("Allow?") == 2
+    assert ui.typed_ahead.collect(True) == ("", False, "")
+
+
+@POSIX
+@pytest.mark.parametrize("line, said, kept", [
+    # Behind an empty line, which reads as a yes; and behind a line that is no answer, kept with it.
+    (b"", "What came behind it is kept for the input line.", "more text of a paste"),
+    (b"a pasted line", "The text is kept for the input line.", "a pasted line\nmore text of a paste"),
+])
+def test_text_behind_a_line_of_which_only_the_start_is_kept_is_said_to_be_cut(terminal, monkeypatch, line, said, kept):
+    master, slave = terminal
+    monkeypatch.setattr(ui, "TAKE_BYTES", 20)
+    left = keys_after_each_question(monkeypatch, master, line + b"\nmore text of a paste, and more of it\n", b"p\n")
+    assert ui.ask_permission(WRITE) == "project"
+    assert left == [] and shown().count(A_PASTE) == 1 and said in shown()
+    assert "Only its start is kept: it was very long." in shown()
+    assert ui.typed_ahead.collect(True) == (kept, False, "cut")
+
+
+@POSIX
+@pytest.mark.parametrize("term", ["dumb", "unknown"])
+@pytest.mark.parametrize("request_, typed_ahead", [
+    (WRITE, b"\n"), (SERVER, b"y\n"), (WRITE, b"a\n"), (WRITE, b"then run the tests\n"),
+])
+def test_in_a_dumb_terminal_what_was_typed_before_a_question_does_not_answer_it_either(
+    terminal, monkeypatch, term, request_, typed_ahead,
+):
+    """Nothing is kept for the input line there, which could not show it. What was typed is taken
+    out of the terminal all the same, and dropped without a word, as in 0.17.2."""
+    master, slave = terminal
+    monkeypatch.setenv("TERM", term)
+    typed(master, typed_ahead)
+    left = keys_after_each_question(monkeypatch, master, b"p\n")
+    assert ui.ask_permission(request_) == "project"
+    assert left == [] and shown().count("Allow?") == 1
+    assert "kept" not in shown() and "discarded" not in shown() and ui.typed_ahead.collect(True) == ("", False, "")
+
+
+@POSIX
+def test_in_a_dumb_terminal_a_paste_made_at_the_question_is_refused_and_said_to_be_discarded(terminal, monkeypatch):
+    master, slave = terminal
+    monkeypatch.setenv("TERM", "dumb")
+    left = keys_after_each_question(monkeypatch, master, b"\nmore text of a paste\n", b"p\n")
+    assert ui.ask_permission(WRITE) == "project"
+    assert left == [] and shown().count("as in a paste: it is not an answer, and that text was discarded") == 1
+    assert ui.typed_ahead.kept == ""
 
 
 @POSIX
@@ -395,6 +444,7 @@ def test_text_that_arrives_just_as_line_mode_comes_back_does_not_answer(terminal
     assert ui.ask_permission(WRITE) == "project"
     assert left == [] and arriving == [] and shown().count("Allow?") == 2
     assert shown().count(A_PASTE) == 1 and A_WRONG_KEY not in shown()  # "x" had text behind it
+    assert ui.typed_ahead.collect(True) == ("x\n\nmore text\n\n\nand more", False, "question")  # and all of it is kept
 
 
 @POSIX
@@ -449,6 +499,73 @@ def test_pieces_a_few_hundredths_of_a_second_apart_do_not_answer(terminal):
     master, slave = terminal
     typed(master, b"the first piece of a paste\n")
     assert answer_while(master, WRITE, [b"", b"\n", b"its third piece\n"], 0.03) == "project"
+
+
+@POSIX
+@pytest.mark.parametrize("keys, kept, said", [
+    (b"then run the tests\n\n", "then run the tests", "kept for the input line: then run the tests"),
+    (b"one\ntwo\nhalf a li", "one\ntwo\nhalf a li", "kept for the input line: one (+2 lines)"),
+    (b"\n", "", ""),  # Enter pressed for nothing: nothing to keep, nothing to say
+    (b"y\n", "", "What you typed before this question was discarded."),  # an answer typed too early is no message
+])
+def test_what_was_typed_before_a_question_is_kept_for_the_input_line(terminal, monkeypatch, keys, kept, said):
+    master, slave = terminal
+    typed(master, keys)
+    left = keys_after_each_question(monkeypatch, master, b"p\n")
+    assert ui.ask_permission(WRITE) == "project"
+    assert left == [] and said in shown() and ("Typed before this question" in shown()) == bool(kept)
+    assert ui.typed_ahead.collect(True) == (kept, False, "question" if kept else "")  # never sent by itself
+
+
+@POSIX
+@pytest.mark.parametrize("keys, said, kept", [
+    # A first line that is no answer is text like the rest: all of it is kept.
+    (b"a first pasted line\na second one\n\na fourth one\n", "The text is kept for the input line.",
+     "a first pasted line\na second one\n\na fourth one"),
+    # A first line that reads as an answer, or is empty, says nothing of its own: what came behind it is kept.
+    (b"\nthe rest of a paste\n", "What came behind it is kept for the input line.", "the rest of a paste"),
+    (b"y\nthe rest of a paste\nhalf a li", "What came behind it is kept for the input line.",
+     "the rest of a paste\nhalf a li"),
+])
+def test_a_paste_made_at_the_question_is_kept_for_the_input_line(terminal, monkeypatch, keys, said, kept):
+    master, slave = terminal
+    left = keys_after_each_question(monkeypatch, master, keys, b"p\n")
+    assert ui.ask_permission(WRITE) == "project"
+    assert left == [] and shown().count(said) == 1 and shown().count(A_PASTE) == 1
+    assert ui.typed_ahead.collect(True) == (kept, False, "question")
+
+
+@POSIX
+@pytest.mark.parametrize("request_, keys, then, answer, kept", [
+    (WRITE, b"y\n\x1b[A", b"p\n", "project", ""),  # an arrow key right behind the answer
+    (WRITE, b"\n\x01\x02", b"p\n", "project", ""),  # Enter alone, yes by default, and two Ctrl keys
+    (SERVER, b"y\n\x1b[201~", b"p\n", "project", ""),  # the mark that ends a paste
+    # The start of a string of the terminal's own, as in text copied from a log: what follows it is text.
+    (WRITE, b"\n\x1b]0;copied from a log\nsecond pasted line\n", b"p\n", "project",
+     "]0;copied from a log\nsecond pasted line"),
+    (COMMAND, b"y\n\x1bPlease do not\n", b"n\n", "no", "Please do not"),
+])
+def test_an_answer_with_keys_that_are_not_text_right_behind_it_does_not_count(
+    terminal, monkeypatch, request_, keys, then, answer, kept,
+):
+    """As in 0.17.2, anything at all right behind a line means it is no answer: also keys that
+    carry no text, and whatever hides text from the input line."""
+    master, slave = terminal
+    left = keys_after_each_question(monkeypatch, master, keys, then)
+    assert ui.ask_permission(request_) == answer  # the person's own answer, typed afterwards
+    assert left == [] and shown().count(A_PASTE) == 1 and shown().count("Allow?") == 2
+    assert ("kept for the input line" in shown()) == bool(kept)
+    assert ui.typed_ahead.collect(True) == (kept, False, "question" if kept else "")
+
+
+@POSIX
+def test_what_was_typed_before_the_list_of_conversations_does_not_choose_one(terminal, monkeypatch):
+    master, slave = terminal
+    typed(master, b"2\n")
+    # Enter: leave things as they are
+    left = keys_after_each_question(monkeypatch, master, b"\n", question="Continue which one?")
+    assert ui.ask_conversation() is None
+    assert left == [] and ui.typed_ahead.collect(True) == ("2", False, "question")
 
 
 def test_ctrl_c_at_the_question_is_not_an_answer(monkeypatch):
@@ -610,7 +727,7 @@ def test_a_terminal_that_refuses_to_be_emptied_stops_nothing(monkeypatch):
 @POSIX
 def test_a_terminal_that_cannot_be_read_without_line_mode_is_emptied_before_the_question(terminal, monkeypatch):
     """What 0.17.1 did, kept for a terminal that does not let its settings be read: nothing can
-    be taken from it, so what was typed before the question is thrown away."""
+    be taken from it, so what was typed before the question is thrown away, not kept."""
     import termios
 
     def refuses(fd):
@@ -620,8 +737,9 @@ def test_a_terminal_that_cannot_be_read_without_line_mode_is_emptied_before_the_
     typed(master, b"\n")  # Enter, typed before the question: yes for a file change
     monkeypatch.setattr(termios, "tcgetattr", refuses)
     left = keys_after_each_question(monkeypatch, master, b"p\n")
-    assert ui._take() == ("", False)
+    assert ui._take() == ("", False, False)
     assert ui.ask_permission(WRITE) == "project" and left == [] and shown().count("Allow?") == 1
+    assert "Typed before this question" not in shown() and ui.typed_ahead.collect(True) == ("", False, "")
 
 
 # ── Taking what was typed out of the terminal ────────────────────────────────
@@ -759,9 +877,9 @@ def test_a_take_does_not_look_for_ever_at_a_terminal_that_always_says_it_can_be_
     monkeypatch.setattr(ui, "TAKE_LOOKS", 3)
     with monkeypatch.context() as patch:
         patch.setattr(select, "select", lambda reading, writing, failing, wait: looks.append(wait) or (reading, [], []))
-        assert ui._take() == ("", False)
+        assert ui._take() == ("", False, False)
     assert looks == [0, 0] * 3  # each time: without line mode, then with it
-    assert ui._take() == ("", True)  # the same terminal, when it says what is so
+    assert ui._take() == ("", True, False)  # the same terminal, when it says what is so
 
 
 @POSIX
