@@ -5,9 +5,10 @@ from __future__ import annotations
 import os
 import re
 import sys
+import unicodedata
 import webbrowser
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, NamedTuple, Optional
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
@@ -104,6 +105,9 @@ HELP_TEXT = """
   @path               Attach a file to your message (Tab completes paths)
   Tab                 Complete commands, skill names and @files
   Alt+Enter           New line (or Esc then Enter); pasted text keeps its lines
+  Typing ahead        One line typed while the model works is sent when its answer ends;
+                      anything else typed then waits in the input line for Enter
+                      (macOS, Linux; not in a dumb terminal)
   /<name> \\[args]      Your own command from .terminallm/commands/<name>.md
 
 [dim]Ctrl+C interrupts a response. Use ↑↓ for input history.
@@ -267,6 +271,7 @@ def conversation_number(typed: str) -> int:
 def ask_conversation() -> Optional[int]:
     """The number typed by the user, or None for Enter, Ctrl+C or the end of input."""
     try:
+        before_question()
         answer = Prompt.ask(
             "[bold cyan]Continue which one?[/bold cyan] Its number, or Enter to leave things as they are",
             default="", show_default=False, console=console,
@@ -459,18 +464,20 @@ def take_typed_ahead(wait: float = 0) -> str:
     more came than TAKE_BYTES, the text ends with "…". Returns "" on Windows,
     when the input is not a terminal, and when the terminal cannot be read this
     way."""
-    return _take(wait)[0]
+    text, _, cut = _take(wait)
+    return text + ("…" if cut else "")
 
 
-def _take(wait: float = 0) -> tuple[str, bool]:
-    """What take_typed_ahead gives, and whether the terminal was read that way
-    and left with nothing waiting. Where it was not, on Windows or with a
-    terminal that cannot be read or that goes on saying it can be, there is
-    nothing else to do before a question than to empty it."""
+def _take(wait: float = 0) -> tuple[str, bool, bool]:
+    """What take_typed_ahead takes, whether the terminal was read that way and
+    left with nothing waiting, and whether more came than is kept. Where the
+    terminal was not read, on Windows or with a terminal that cannot be read or
+    that goes on saying it can be, there is nothing else to do before a question
+    than to empty it."""
     typed, more, taken = b"", False, False
     try:
         if ON_WINDOWS or not sys.stdin.isatty():
-            return "", False
+            return "", False, False
         import select
         import termios
 
@@ -510,17 +517,308 @@ def _take(wait: float = 0) -> tuple[str, bool]:
         text = typed.decode(sys.stdin.encoding or "utf-8", "replace")
     except Exception:  # noqa: BLE001 - an input that does not say how it is written
         text = typed.decode("utf-8", "replace")
-    return text + ("…" if more else ""), taken
+    return text, taken, more
 
 
-_NOT_AN_ANSWER = (  # on a line of its own: the terminal may have printed part of the paste, up to anywhere
-    "\n[dim]That line came with more text right behind it, as in a paste: "
-    "it is not an answer, and that text was discarded.[/dim]"
+# ── What is typed while the tool is busy ─────────────────────────────────────
+#
+# During a turn nothing reads the keyboard: the terminal itself keeps what is
+# typed. It is taken out at two moments only, each time once the keyboard is
+# quiet: before a question, so that it is neither its answer nor lost, and
+# before the input line is shown.
+
+TYPED_AHEAD_IS_A_LOT = 1000  # a terminal in its ordinary mode keeps about that much of one line (1,024 on macOS)
+# Arrow keys, function keys, and what a terminal answers to a question of the input line: not text.
+# A string of the terminal's own (a title, a colour) is left out only when it is ended and stays
+# on one line. Esc takes with it what follows, as Alt does: a whole key such as an arrow, or one
+# character (after "[" or "O", the characters that would make a key of them), never a line break
+# nor one of the four characters that begin a string. Esc pressed twice does so only in front of
+# a key of the keyboard (an arrow, a function key, the mark of a paste): a sentence typed behind
+# it stays whole, unless it begins as such a key does ("[A] first", "OAuth").
+_KEY_SEQUENCE = re.compile(
+    r"\x1b(?:\x1b(?:\[[0-9;]*[A-HP-SZ~]|O[A-HP-S])|\[[0-?]*[ -/]*[@-~]"
+    r"|[\]P_^][^\x07\x1b\r\n]*(?:\x07|\x1b\\)|O[ -~]|[^\[\]P_^O\r\n])?",
 )
+# Bytes that were no text, as Python and the input line pass them on: no terminal can print them so.
+_NOT_UNICODE = re.compile(r"[\ud800-\udfff]")
+# Any control key but Tab and Enter, and bytes that were no text, under either of their marks.
+_NOT_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff\ufffd]")
+
+
+def _input_line_takes_text() -> bool:
+    """Whether the input line can be shown with a text already in it. Not in a
+    terminal that says it is "dumb" (the console of some editors): the input
+    line is then a plain prompt, which neither shows such a text nor sends it."""
+    try:
+        from prompt_toolkit.utils import is_dumb_terminal
+
+        return not is_dumb_terminal()
+    except Exception:  # noqa: BLE001 - then as on any other terminal
+        return True
+
+
+def _read_too_early() -> str:
+    """Keys the input line had read behind the Enter that ended it, when they came
+    in one go with it. It keeps them for the next input line, where each of their
+    lines would be sent as if typed there: they are taken out, to wait like the rest."""
+    try:
+        if ON_WINDOWS or not sys.stdin.isatty():
+            return ""
+        from prompt_toolkit.application.current import get_app_session
+        from prompt_toolkit.input.typeahead import get_typeahead
+        from prompt_toolkit.keys import Keys
+
+        return "".join(
+            press.data for press in get_typeahead(get_app_session().input)
+            # Two marks of the input line's own are no keys: the end of a wait, and an interruption.
+            if press.key != Keys.SIGINT and not (press.key == "?" and press.data == "_Flush")
+        )
+    except Exception:  # noqa: BLE001 - then the input line gives them itself, as before
+        return ""
+
+
+def typed_text(typed: str) -> str:
+    """The text in what a keyboard sent: every Enter is a line break, the keys that
+    are not text are left out, and bytes that were no text become the mark a
+    terminal's own text has for them."""
+    typed = _KEY_SEQUENCE.sub("", _NOT_UNICODE.sub("\ufffd", typed)).replace("\r\n", "\n").replace("\r", "\n")
+    kept: list[str] = []
+    for char in typed:
+        if char in "\x7f\x08":  # Backspace, where the terminal did not apply it itself
+            if kept and kept[-1] != "\n":
+                kept.pop()
+        elif char in "\n\t" or unicodedata.category(char) != "Cc":
+            kept.append(char)
+    return "".join(kept)
+
+
+class _Taken(NamedTuple):
+    """One look at what was typed: as the keyboard sent it, the text in it, whether
+    the terminal was read and left with nothing waiting, whether it may not be what
+    was meant (it was long, or had keys that are not text), and whether more came
+    than a take keeps."""
+
+    raw: str
+    text: str
+    quiet: bool
+    check: bool
+    cut: bool
+
+
+class TypedAhead:
+    """What the user typed while the tool was busy, and what becomes of it.
+
+    One line of plain text, ended with Enter, is sent by itself, unless the turn
+    before it failed, was interrupted or stopped short. Anything else waits in the
+    input line for the user to read it and press Enter: several lines (a paste), a
+    command, a line not ended, what was typed before a question."""
+
+    def __init__(self) -> None:
+        self.forget()
+
+    def forget(self) -> None:
+        self.kept = ""  # waiting for the input line, as it was typed: never sent by itself
+        self.why = ""  # why it waits: "question" or "rest"
+        self.cut = False  # it is only the start of what was typed: a take keeps so much (TAKE_BYTES)
+        self.command_ahead = False  # the input line is shown with a command and a line being typed behind it
+
+    def _take(self, wait: float = 0) -> _Taken:
+        """What was typed and not read yet. The keys the input line had read too
+        early come first, where the input line is one that can be given a text."""
+        early = _read_too_early() if _input_line_takes_text() else ""
+        typed, quiet, cut = _take(wait)
+        raw = early + typed
+        check = len(raw) >= TYPED_AHEAD_IS_A_LOT or bool(_NOT_TEXT.search(raw))
+        return _Taken(raw, typed_text(raw), quiet, check, cut)
+
+    def _add(self, text: str, taken: _Taken) -> None:
+        """Keep this text for the input line. What is kept always waits there for Enter."""
+        self.kept, self.cut = self.kept + text, self.cut or taken.cut
+        if text.strip():  # blanks alone are only added to what is kept already, and leave it its reason
+            self.why = "question"
+
+    def keep(self, answers: tuple[str, ...] = ()) -> bool:
+        """Before a question: what was typed until now is not its answer. Its text is
+        kept for the input line and the user is told; blanks alone behind something
+        kept already, and an Enter that ends a line begun earlier, are kept without
+        a word. One of the question's own answers typed too early is no message
+        either: it is dropped, and that is said.
+        Where the input line cannot be given a text, what was typed is dropped
+        without a word, as it always was there.
+        Returns whether the terminal was read and left with nothing waiting: where
+        it was not, what it still holds can only be emptied."""
+        taken = self._take()
+        said = taken.text.strip()
+        if not _input_line_takes_text():
+            return taken.quiet
+        line_begun = bool(self.kept.rpartition("\n")[2].strip())  # what is kept stops in the middle of a line
+        if said.lower() in answers and not line_begun:
+            console.print("[dim]What you typed before this question was discarded.[/dim]")
+        elif said or (line_begun and "\n" in taken.text) or (self.kept and taken.text.strip("\n")):
+            # Text; or an Enter alone, which still ends the line begun; or blanks alone, which
+            # belong to what is kept already: the space between two words, the start of a line.
+            self._add(taken.text, taken)
+        if said and (line_begun or said.lower() not in answers):
+            first, more = said.splitlines()[0], said.count("\n")
+            shown = first[:60] + ("…" if len(first) > 60 else "")
+            lines = f" (+{more} line{'s' if more > 1 else ''})" if more else ""
+            cut = ", only its start: it was very long" if taken.cut else ""
+            console.print(Text(  # as it was typed: what looks like markup or a name for a picture is text
+                f"Typed before this question: not its answer, kept for the input line{cut}: {shown}{lines}",
+                style="dim",
+            ))
+        return taken.quiet
+
+    def keep_behind(self, line: Optional[str] = None) -> str:
+        """Right behind a line read at a question: what followed it within TAKE_QUIET.
+        "" for nothing, Enter pressed again, or blanks alone, which go where what is
+        kept already stops and nowhere when nothing is kept: a person typed that
+        line. Anything else means the line belongs to a paste, or to text that some
+        program types, and is no answer.
+        "kept": the line and the text behind it are kept for the input line (`line`
+        is the line read, when it was none of the question's answers). "behind":
+        only what came behind it is kept, the line read being one of the answers,
+        or empty. "keys": nothing but keys that are not text followed, and nothing
+        is kept. "discarded": the input line cannot be given a text, and what
+        followed is dropped. "kept, cut" and "behind, cut": the same, when more
+        followed than a take keeps."""
+        taken = self._take(TAKE_QUIET)
+        if not taken.raw.strip() and not taken.cut:
+            if self.kept and taken.text.strip("\n"):
+                self._add(taken.text.replace("\n", ""), taken)  # a space typed where what is kept stops
+            return ""
+        if not _input_line_takes_text():
+            return "discarded"
+        if not taken.text.strip():
+            return "keys"
+        self._add(("" if line is None else typed_text(line) + "\n") + taken.text, taken)
+        return ("behind" if line is None else "kept") + (", cut" if taken.cut else "")
+
+    def collect(self, may_send: bool) -> tuple[str, bool, str]:
+        """Before the input line is shown: the text to put in it, whether it is sent
+        without waiting for Enter, and why ("" when there is nothing to say).
+        `may_send`: the turn just before, if any, came to its end normally."""
+        if not _input_line_takes_text():
+            self.forget()
+            return "", False, ""  # nothing is taken: the plain prompt reads what was typed itself
+        taken = self._take()
+        text, why, cut = self.kept + taken.text, self.why, self.cut or taken.cut
+        self.forget()
+        # The lines ended with Enter, and the line being typed. No line is changed: only the blank
+        # lines at both ends go, and a line begun with nothing but blanks is not a line yet.
+        *whole, typing = text.split("\n")
+        typing = typing if typing.strip() else ""
+        ended = not typing
+        while whole and not whole[0].strip():
+            del whole[0]
+        while ended and whole and not whole[-1].strip():
+            del whole[-1]
+        text = "\n".join(whole + [typing] if typing else whole)
+        if not text.strip():
+            return "", False, ""
+        if cut:
+            return text, False, "cut"
+        first, _, rest = text.partition("\n")
+        command = first.lstrip().startswith("/")
+        if command and rest and not ended:
+            # A line is being typed behind the command: all of it is shown, so that the typing
+            # goes on where it was. Enter then runs the command alone (first_line).
+            self.command_ahead = True
+            return text, False, "command, more"
+        if command and rest.strip():
+            # A command takes one line: what was typed after it waits for the input line that follows.
+            self.kept, self.why = rest + "\n", "rest"
+            return first, False, "command, more"
+        if why:
+            return text, False, why
+        if rest:
+            return text, False, "lines"
+        if taken.check:
+            return text, False, "check"
+        if not ended:
+            return text, False, ""  # a line being typed: it goes on in the input line
+        if command:
+            return text, False, "command"
+        if not may_send:
+            return text, False, "not answered"
+        return text, True, "sent"
+
+    def first_line(self, entered: str) -> str:
+        """What the input line returned. When it was shown with a command typed ahead
+        and a line being typed behind it, the command alone, as it is now (the user
+        may have corrected it there): what is behind it waits for the next input
+        line, as what follows a command always does."""
+        ahead, self.command_ahead = self.command_ahead, False
+        # Blanks in front, a line of them too, are skipped as the caller skips them: the command
+        # is the first line it would run.
+        command, line_break, rest = entered.lstrip().partition("\n")
+        if ahead and line_break and command.startswith("/"):
+            if rest.strip():
+                self.kept, self.why = rest.rstrip("\n") + "\n", "rest"
+            return command
+        return entered
+
+
+typed_ahead = TypedAhead()
+
+_WHY_IT_WAITS = {
+    "question": "it was typed before or at a question",
+    "rest": "it follows a command",
+    "lines": "several lines make one message",
+    "command": "a command is not run by itself",
+    "check": "it was long or had keys that are not text, check it",
+    "not answered": "the answer before it did not end normally",
+    "cut": "it was very long and only its start was kept, check it",
+}
+
+
+def print_typed_ahead(why: str) -> None:
+    """Said above the input line when it holds what was typed ahead."""
+    if why == "sent":
+        print_info("Typed ahead, sent now:")
+    elif why == "command, more":
+        print_info(
+            "Typed ahead and not sent: a command is not run by itself. It is in the input line: "
+            "Enter runs it, and what you typed after it comes next; Ctrl+C drops both."
+        )
+    elif why in _WHY_IT_WAITS:
+        print_info(
+            f"Typed ahead and not sent: {_WHY_IT_WAITS[why]}. "
+            "It is in the input line: Enter uses it, Ctrl+C drops it."
+        )
+
+
+def before_question(answers: tuple[str, ...] = ()) -> None:
+    """An answer has to come after its question. What was typed before is kept for
+    the input line where the terminal can give it back. Where it cannot, a Windows
+    console or a terminal that cannot be read, the terminal is emptied instead."""
+    if not typed_ahead.keep(answers):
+        discard_typed_ahead()
+
+
+# On a line of their own: the terminal may have printed part of the paste, up to anywhere.
+_NOT_AN_ANSWER = {
+    "kept": (
+        "\n[dim]That line came with more text right behind it, as in a paste: it is not an answer. "
+        "The text is kept for the input line.[/dim]"
+    ),
+    "behind": (
+        "\n[dim]That line came with more text right behind it, as in a paste: it is not an answer. "
+        "What came behind it is kept for the input line.[/dim]"
+    ),
+    "keys": "\n[dim]That line came with other keys right behind it, as in a paste: it is not an answer.[/dim]",
+    "discarded": (
+        "\n[dim]That line came with more text right behind it, as in a paste: "
+        "it is not an answer, and that text was discarded.[/dim]"
+    ),
+}
+_ONLY_ITS_START = "\n[dim]Only its start is kept: it was very long.[/dim]"
+_NOT_AN_ANSWER.update({verdict + ", cut": _NOT_AN_ANSWER[verdict] + _ONLY_ITS_START for verdict in ("kept", "behind")})
 
 
 class _NotAChoice(Exception):
-    """The line read is none of the question's choices. It holds what rich says of such a line."""
+    """The line read is none of the question's choices. It holds what rich says of
+    such a line, and the line."""
 
 
 class _Question(Prompt):
@@ -528,14 +826,14 @@ class _Question(Prompt):
     what that line was, a wrong key or a line of a paste, is for the caller to say."""
 
     def on_validate_error(self, value: str, error: InvalidResponse) -> None:
-        raise _NotAChoice(error)
+        raise _NotAChoice(error, value)
 
 
 def ask_permission(req: ApprovalRequest) -> str:
     """Show what a tool wants to do and ask. Returns "yes", "no", "always" or
     "project". What was typed before the question does not answer it. Where the
     terminal can be read without line mode, so not on Windows, neither does a
-    line with more text right behind it, as in a paste: only a line typed by
+    line with anything right behind it, as in a paste: only a line typed by
     itself is an answer. An input that is not a terminal answers as it is
     written."""
     console.print()
@@ -557,20 +855,22 @@ def ask_permission(req: ApprovalRequest) -> str:
     try:
         while True:
             # The question is asked once the keyboard is quiet: what was typed before it, a paste
-            # still arriving included, is taken. What comes after that is read with the answer and
-            # judged with it: nothing is thrown away unseen. Where nothing can be taken, as on
-            # Windows, the terminal is emptied before each asking, which is all that is done there.
-            if not _take()[1]:
-                discard_typed_ahead()
+            # still arriving included, is taken, and kept for the input line where that line can
+            # be given a text. What comes after that is read with the answer and judged with it:
+            # nothing is thrown away unseen. Where nothing can be taken, as on Windows, the
+            # terminal is emptied before each asking, which is all that is done there.
+            before_question(tuple(choices))
             try:
                 answer = _Question.ask(label, choices=choices, default="y" if req.default else "n", console=console)
             except _NotAChoice as wrong:
-                # A line of a paste when more text is right behind it; a wrong key otherwise.
-                console.print(_NOT_AN_ANSWER if take_typed_ahead(TAKE_QUIET).strip() else wrong.args[0])
+                # A line of a paste when anything is right behind it; a wrong key otherwise.
+                followed = typed_ahead.keep_behind(wrong.args[1])
+                console.print(_NOT_AN_ANSWER[followed] if followed else wrong.args[0])
                 continue
-            if not take_typed_ahead(TAKE_QUIET).strip():
+            followed = typed_ahead.keep_behind()
+            if not followed:
                 break  # nothing right behind the answer: a person typed it
-            console.print(_NOT_AN_ANSWER)
+            console.print(_NOT_AN_ANSWER[followed])
     except EOFError:
         return "no"
     return {"y": "yes", "a": "always", "p": "project"}.get(answer, "no")

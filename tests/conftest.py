@@ -3,6 +3,7 @@ import os
 import shutil
 import sys
 import tempfile
+from contextlib import contextmanager
 
 import pytest
 
@@ -17,7 +18,7 @@ RUN_HOME = tempfile.mkdtemp(prefix="terminallm-tests-")
 os.environ["TERMINALLM_HOME"] = os.environ["HOME"] = os.environ["USERPROFILE"] = RUN_HOME
 atexit.register(shutil.rmtree, RUN_HOME, ignore_errors=True)
 
-from terminallm import update  # noqa: E402
+from terminallm import ui, update  # noqa: E402
 from terminallm.bedrock import BedrockClient  # noqa: E402
 
 REAL_FETCH_PYPI = update.fetch_pypi
@@ -128,6 +129,53 @@ class NotATerminal:
 
     def __getattr__(self, name):
         return getattr(self._stream, name)
+
+
+@pytest.fixture(autouse=True)
+def an_ordinary_terminal():
+    """The terminal the suite is started from must not decide what the tool does: where TERM
+    says "dumb", the input line is a plain prompt and nothing typed ahead is kept for it.
+    Set directly, as the settings folder is, and for the same reason."""
+    before = os.environ.get("TERM")
+    os.environ["TERM"] = "xterm-256color"
+    yield
+    if before is None:
+        os.environ.pop("TERM", None)
+    else:
+        os.environ["TERM"] = before
+
+
+@contextmanager
+def an_input_line_without_a_keyboard():
+    """A prompt_toolkit session of its own, with an input that reads nothing and an output that
+    writes nothing. The keys left in that input's store go with it."""
+    from prompt_toolkit.application.current import create_app_session
+    from prompt_toolkit.input import DummyInput
+    from prompt_toolkit.input.typeahead import clear_typeahead
+    from prompt_toolkit.output import DummyOutput
+
+    with create_app_session(input=DummyInput(), output=DummyOutput()) as session:
+        try:
+            yield session
+        finally:
+            clear_typeahead(session.input)
+
+
+@pytest.fixture(autouse=True)
+def the_input_line_has_no_keyboard_of_the_machine():
+    """prompt_toolkit makes, the first time it is asked, an input for the terminal or the console
+    of the machine, and keeps it for the whole run. A test gets one that reads nothing, so that
+    what it does with the input line's own store never reaches a real console."""
+    with an_input_line_without_a_keyboard():
+        yield
+
+
+@pytest.fixture(autouse=True)
+def nothing_typed_ahead_is_left_by_another_test():
+    """What one test left waiting for the input line is not there for the next one."""
+    ui.typed_ahead.forget()
+    yield
+    ui.typed_ahead.forget()
 
 
 @pytest.fixture(autouse=True)

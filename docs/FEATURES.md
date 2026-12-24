@@ -1,6 +1,6 @@
 # TerminaLLM: what it does
 
-A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.17.2** (23 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
+A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.18.0** (24 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
 
 ## In one paragraph
 
@@ -40,7 +40,7 @@ File tools cannot leave the folder where TerminaLLM was started.
 
 | Capability | What the user gets |
 |---|---|
-| Approvals | Four answers to each request: yes once, no, always for this session, always for this project. Rules are listed and removed with `/permissions`. In a terminal, keys typed before an approval question is printed are discarded, so Enter typed while the model was working does not answer it. On macOS and Linux a line of a paste does not answer it either: the question is asked once the keyboard is quiet, and a line with more text right behind it is not an answer (the limit is under "What not to claim"). |
+| Approvals | Four answers to each request: yes once, no, always for this session, always for this project. Rules are listed and removed with `/permissions`. In a terminal, what was typed before an approval question is printed never answers it: Enter typed while the model was working approves nothing. On macOS and Linux that text is kept for the input line (not in a terminal that says it is `dumb`). On macOS and Linux a line of a paste does not answer it either: the question is asked once the keyboard is quiet, and a line with more text right behind it is not an answer (the limit is under "What not to claim"). |
 | Plan mode | `/plan`: the model investigates and proposes a plan, and cannot change any file until the user turns plan mode off. |
 | Undo | `/undo` puts back the files the model changed in the last turn, and again to go further back (20 turns of the session). |
 | Hooks | The user's own commands run before or after tool calls: a guard that refuses `rm -rf` or `git push` whatever the model says, a linter after each edit, a log. A guard that fails blocks the call; it is never skipped silently. |
@@ -102,6 +102,7 @@ The suggested values are starting points, not measured optima. A higher `max_tur
 | Token usage | Shown after each answer and for the session with `/usage`. |
 | Cost estimate | With the user's own prices per model in the settings, each answer and `/usage` show an estimate in US dollars. TerminaLLM ships no price list and never guesses a cost. |
 | Status line | Under the prompt: model, conversation size, estimated session cost, plan mode. |
+| Typing ahead | The next message can be typed while the model works: one line is sent when the answer ends, under a line that says so. Anything else typed then waits in the input line for Enter, with a line saying why: several lines or a paste (one message), a slash command, what was typed before an approval question, what was typed during an answer that failed or was cut short. A line not ended yet simply goes on there. macOS and Linux, in a terminal that does not say it is `dumb`. |
 
 ### Get started and automate
 
@@ -115,13 +116,14 @@ The suggested values are starting points, not measured optima. A higher `max_tur
 
 ## How far each claim has been checked
 
-"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (518 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change; 81 of them need a pseudo-terminal and are skipped on Windows).
+"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (740 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change; 112 of them need a pseudo-terminal and are skipped on Windows).
 
 | Area | Automated | Live | Not checked yet |
 |---|---|---|---|
 | File tools, shell, approvals, plan mode | yes | yes | |
 | Keys typed before an approval question do not answer it (0.17.1) | yes | yes on macOS, in a simulated terminal, without a model answering: the tool's own question with keys typed before it appeared; a session started in a project that proposes an MCP server, with `y` and Enter typed ahead; a session with a stand-in for the model, with Enter pressed twice while it worked, before a file change | Windows, where the tests use a simulated console; the question that follows a request of a real model |
 | A line of a paste does not answer an approval question (0.17.2, macOS and Linux) | yes | yes on macOS, in a simulated terminal where a program stands in for the terminal application, without a model answering: the tool's own question after a paste of up to 20,000 characters with an empty line in it, and with text given a line or a key at a time; sessions with a stand-in for the model and a paste of 3,000 characters, made while it worked or once the question was on screen, before a file change | a real terminal application; Linux beyond the automated tests; Windows, where a paste is not looked for: the console is only emptied before the question, and again each time it is asked again |
+| Typing while the model works (0.18.0, macOS and Linux) | yes | yes on macOS, in a simulated terminal, with a stand-in for the model: 71 sessions covering one line, several lines, pastes, slash commands, text typed before and after approval questions, a paste made at a question, keys that are not text, errors, Ctrl+C, the step limit, a sub-agent, start-up, and a terminal that says it is `dumb` | a real terminal application; Linux beyond the automated tests; a model that answers; Windows, where what is typed is read as before |
 | Undo | yes | yes | |
 | Hooks | yes | yes | |
 | Sub-agents, task list, skills, custom commands | yes | yes | |
@@ -180,6 +182,7 @@ Not checked, because the test account may not call them: Anthropic Claude, OpenA
 - **`terminallm update` does not update.** It says whether a newer version exists and what to type; it never installs anything and never checks by itself.
 - **No "unlimited" or "runs for hours on its own".** The limits can be raised, not removed; the values suggested for heavy use have not been measured on a long real session, and nothing has been measured about how long it can work unattended.
 - **The status line is shown while typing**, not while the model is answering.
+- **Not "a queue of messages".** One line typed while the model works is sent when its answer ends; several lines wait together, as one message, for Enter. Nothing shows what is waiting while the answer is drawn: the keys typed show up in the answer itself, as the terminal prints them. On Windows, and in a terminal that says it is `dumb`, what is typed while the model works is read as in earlier versions, each line a message.
 - **No "first", "only", user numbers or testimonials**: none of that has been measured.
 
 ## Words for the main ideas

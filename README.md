@@ -158,9 +158,9 @@ Each approval prompt offers four answers:
 
 "This kind of action" is all file changes, one shell command prefix (`git status`, `pytest`), one website, or one MCP tool. Commands containing shell operators (`;`, `|`, `&&`, `$(...)`) are always asked individually. `/permissions` lists the rules, `/permissions clear` removes them.
 
-In a terminal, keys pressed before a question is printed are discarded: Enter typed while the model was working does not answer it. A key pressed once the question is there counts, and Enter alone gives the default answer, shown in parentheses at the end of the question: yes for a file change, a page fetch and an MCP tool call, no for a shell command and for a server proposed by a project. When several questions follow one another, answer them one at a time. When the input is not a terminal (a pipe, `ssh` without `-t`), nothing is discarded.
+In a terminal, what you typed before a question is printed never answers it: Enter typed while the model was working approves nothing. On macOS and Linux that text is kept for the input line, and the question says so (see [Typing while the model works](#typing-while-the-model-works)); on Windows, and in a terminal that says it is `dumb`, it is discarded. A key pressed once the question is there counts, and Enter alone gives the default answer, shown in parentheses at the end of the question: yes for a file change, a page fetch and an MCP tool call, no for a shell command and for a server proposed by a project. When several questions follow one another, answer them one at a time. When the input is not a terminal (a pipe, `ssh` without `-t`), nothing is discarded.
 
-On macOS and Linux a paste does not answer a question either. A terminal holds only so much typed text (about 1,000 characters on macOS), so a long paste made while the model was working is still arriving when the question comes. When something was typed, TerminaLLM asks only once the keyboard has been quiet for a tenth of a second. And an answer counts only if no text follows it within a tenth of a second: a line with more text right behind it is a line of a paste, the question says so and is asked again. What was typed or pasted that way is discarded. This rests on timing: text that arrives in pieces about a tenth of a second apart or more, as over a slow connection, can still answer when one of its lines arrives by itself.
+On macOS and Linux a paste does not answer a question either. A terminal holds only so much typed text (about 1,000 characters on macOS), so a long paste made while the model was working is still arriving when the question comes. When something was typed, TerminaLLM asks only once the keyboard has been quiet for a tenth of a second. And an answer counts only if no text and no other key follows it within a tenth of a second (Enter pressed again does not count): a line with something right behind it is a line of a paste, the question says so and is asked again. The text that came with it is kept for the input line too (discarded in a terminal that says it is `dumb`); a line that reads as an answer, or is empty, says nothing of its own and is dropped. This rests on timing: text that arrives in pieces about a tenth of a second apart or more, as over a slow connection, can still answer when one of its lines arrives by itself.
 
 Rules saved with `p` live in `~/.terminallm/permissions.json`, keyed by folder, never inside the project, so a repository you clone cannot grant itself anything. They also apply to `--print` runs in that folder.
 
@@ -252,6 +252,21 @@ Under the prompt, one line shows where you are: the model, the size of the conve
 - Tab also completes slash commands and skill names.
 - Alt+Enter (or Esc, then Enter) starts a new line; pasted text keeps its line breaks.
 - Ctrl+C interrupts a response without leaving the session.
+
+### Typing while the model works
+
+You can type your next message while the model works. Nothing reads the keyboard during that time: the terminal keeps what you type, and TerminaLLM takes it out when a question comes and when the answer ends.
+
+- One line of plain text ended with Enter is sent when the answer ends, under a line that says so: `Typed ahead, sent now:`.
+- Anything else waits in the input line until you press Enter, and Ctrl+C drops it. A line above it says why: several lines or a paste (they make one message), a slash command (it is not run by itself), what you typed before or at a question, a line that was very long or had keys that are not text (arrow keys, Esc, Ctrl keys: their effect is not replayed), and whatever you typed during an answer that did not end normally: it failed, was cut off, said nothing, was withheld or stopped at the step limit. A line you had not ended is simply there, as you typed it, for you to go on with.
+- What you typed after a slash command waits for the input line that follows it: Enter runs the command, then that text is there. Ctrl+C at the command drops both. A line you were still typing behind the command is shown with it, for you to go on with: Enter still runs the command alone, and that line comes next.
+- What you typed before an approval question is not its answer: the question says it is kept, and it is in the input line when the turn ends. One of the question's own answers typed too early (a lone `y` or `n`, and `a` or `p` where the question offers them) is discarded, and the question says so.
+- While the model works the terminal itself prints your keys where the cursor is: they show up in the answer being drawn, and Enter can leave a stray line on screen. None of that reaches the model.
+- Ctrl+C during an answer also drops what you typed during it: the terminal throws away what it was holding. What a question said it kept is still in the input line.
+
+TerminaLLM takes what was typed once the keyboard has been quiet for a tenth of a second. Text that arrives more slowly than that, as a paste over a slow connection can, is taken in pieces, and a piece that is one whole line is sent like a line you typed. Of a very long text, more than a megabyte, only the start is kept, and the line above the input line says so.
+
+None of this applies on Windows, when the input is not a terminal, or in a terminal that says it is `dumb` or `unknown` (the console of some editors), where the input line cannot be shown with a text already in it: what you type is read by the input line as before, each line a message. On Windows and in a dumb terminal what you typed before a question is discarded; an input that is not a terminal is read as it is written.
 
 ### Your own commands
 
