@@ -410,7 +410,8 @@ class AppState:
             except KeyboardInterrupt:
                 warning = "Summary skipped."
             except Exception as e:  # noqa: BLE001 - saving must not fail because of the summary
-                warning = f"Session saved without a summary: {describe_error(e, self.client.model_id)}"
+                reason = describe_error(e, self.client.model_id, profile=self.client.profile or "")
+                warning = f"Session saved without a summary: {reason}"
         if summary:
             memory.add_long_term_entry(summary, str(self.workdir), self.skill_name)
         memory.close_session(self.session, said, summary or None)
@@ -420,7 +421,7 @@ class AppState:
 # ── Sending a message ────────────────────────────────────────────────────────
 
 def _describe(e: BaseException, state: AppState) -> str:
-    return describe_error(e, state.client.model_id, str(state.cfg.get("region")))
+    return describe_error(e, state.client.model_id, str(state.cfg.get("region")), state.client.profile or "")
 
 
 def compact(state: AppState, focus: str = "", automatic: bool = False) -> bool:
