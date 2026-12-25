@@ -1,6 +1,6 @@
 # TerminaLLM: when it does not work
 
-A guide for whoever answers "it doesn't work": support, or the user themselves. It covers version 0.18.1.
+A guide for whoever answers "it doesn't work": support, or the user themselves. It covers version 0.18.2.
 
 Almost every first-run problem is one of two things: the install (Python too old, command not found) or the AWS side (no credentials, or credentials that may not call the model). TerminaLLM itself stores no AWS key and has no account system, so there is nothing to reset on our side.
 
@@ -15,7 +15,7 @@ terminallm doctor
 
 `doctor` checks the settings, the AWS credentials, that the model answers, streaming and tool support, one line each, and says what to do for whatever fails. The line marked `✗` is the problem; the lines marked `-` were skipped because of it.
 
-**Never ask a user for an AWS key, a Bedrock API key or a password, and tell them not to paste one.** `doctor` does not print them. Its output does show an AWS account number and a user name when access is denied, or when a profile made with `aws login` is not signed in on the machine, the address of the sign-in portal (or the name of the `sso-session` the profile points to) when a single sign-on profile has no session on the machine, and the names of the AWS profiles of the machine when the one asked for does not exist (as do the start of a session, `/setup` and the `error` field of `--json`); none of that is a secret, but the user may prefer to mask it.
+**Never ask a user for an AWS key, a Bedrock API key or a password, and tell them not to paste one.** `doctor` does not print them. Its output does show an AWS account number and a user name when access is denied, or when a profile made with `aws login` is not signed in on the machine, the address of the sign-in portal (or the name of the `sso-session` the profile points to) and, from 0.18.2, the name of the profile to sign in with when a single sign-on profile has no session on the machine, and the names of the AWS profiles of the machine when the one asked for does not exist (as do the start of a session, `/setup` and the `error` field of `--json`); none of that is a secret, but the user may prefer to mask it.
 
 ## Install problems
 
@@ -54,7 +54,7 @@ The AWS command-line tool is **not required** by TerminaLLM. It is only the easi
 | Model answers | `Access denied` (other) | The identity may not invoke this model, or model access is not enabled in this account and region | Their AWS administrator adds `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` for the model, and enables the model in the Bedrock console for that region |
 | Model answers | `is not a valid model ID in region` or `was not found in region` | Wrong model ID, or the model is not offered in that region | `terminallm doctor --model <id> --region <region>` until it passes, then `/setup` to save it |
 | Model answers | `credentials are expired or invalid` | A single sign-on session or temporary keys ran out | `aws sso login`, or renew the keys |
-| Model answers | `Error loading SSO Token`, `The SSO session associated with this profile has expired`, or `Token has expired and refresh failed` (the last two are read in the source of the AWS library, not tried) | The single sign-on profile has no session on this machine (nobody signed in with it here, or the session was removed), or its session ran out | `aws sso login --profile <name>` (not tried here), then `terminallm doctor` |
+| Model answers | `Error loading SSO Token`, `The SSO session associated with this profile has expired`, or `Token has expired and refresh failed` (the last two are read in the source of the AWS library, not tried) | The single sign-on profile has no session on this machine (nobody signed in with it here, or the session was removed), or its session ran out | From 0.18.2 the message gives the command, with the name of the profile to sign in with (the one in use, or the one it takes a role from): `aws sso login --profile <name>` (not tried here), then `terminallm doctor` |
 | Model answers | `Throttled by Bedrock` | The account's request quota is reached | Wait and retry; ask AWS for a higher quota if it is frequent |
 | Streaming (`!`) | answers arrive, but not as a stream | `bedrock:InvokeModelWithResponseStream` is missing | Add that permission, or set `"streaming": false` in `~/.terminallm/config.json` |
 | Tools (`!`) | the model refused a request that offers a tool | The chosen model does not support tool use | Pick another model with `/model <id>`; with this one only chat works (`--no-tools`) |

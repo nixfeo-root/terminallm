@@ -47,6 +47,7 @@ terminallm
 | `terminallm doctor` | Eight lines with a mark each, then "Everything is ready." or the points to look at; exit code 0 |
 | `terminallm doctor --model no.such-model` | "Model answers" fails with what to do; streaming and tools are skipped; exit code 1 |
 | `AWS_PROFILE=nope terminallm doctor` | "AWS credentials" fails, with the profiles of the machine and the command that makes one; no model call is tried |
+| `terminallm --profile <a single sign-on profile that is not signed in> doctor` (a made-up one in a scratch AWS config file will do: nothing is sent) | "Model answers" fails with the AWS library's words, then the command `aws sso login --profile <that profile>`; exit code 1 |
 | `/doctor` inside a session | The same checks, then back to the prompt |
 | `/setup`, the name of a profile, Enter twice; `/setup` again, Enter three times; `/setup` again, `-`, Enter twice | Above the first question, what a profile is and the profiles of the machine. The second time the question reads "Enter keeps <name>, - for none" and the profile stays. After the third, `/config` shows `default` for the AWS profile, its word for none |
 | `terminallm update` | From this checkout: one line saying yours is the latest version, or is newer than the latest on PyPI; or the newer version and "This copy comes from <folder>, not from PyPI". From a copy installed with uv, pipx or pip: the newer version and the command to get it. Nothing is installed; exit code 0 |

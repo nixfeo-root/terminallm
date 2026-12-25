@@ -48,7 +48,7 @@ TerminaLLM never asks for, reads or stores AWS keys. It uses the standard AWS cr
 - environment variables, or an IAM role
 - a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK`
 
-A profile is a name in the AWS files of your machine, not the name of an IAM user: `aws configure --profile work` makes one from access keys, `terminallm --profile work` uses it for one run, and `/setup` saves it (answer `-` there to go back to none). When the profile asked for does not exist, TerminaLLM lists the ones that do and gives the command that makes it. A profile made with `aws login` needs a recent AWS library and one more component of it: when the component is missing, TerminaLLM gives the command that adds it to your copy, for example `uv tool install terminallm --with "botocore[crt]"`.
+A profile is a name in the AWS files of your machine, not the name of an IAM user: `aws configure --profile work` makes one from access keys, `terminallm --profile work` uses it for one run, and `/setup` saves it (answer `-` there to go back to none). When the profile asked for does not exist, TerminaLLM lists the ones that do and gives the command that makes it. A profile made with `aws login` needs a recent AWS library and one more component of it: when the component is missing, TerminaLLM gives the command that adds it to your copy, for example `uv tool install terminallm --with "botocore[crt]"`. When a single sign-on session is missing or has run out, it gives the `aws sso login` command for the profile in use, or for the one it takes its credentials from.
 
 Your identity needs permission to invoke the model, and model access must be enabled in the account and region:
 

@@ -57,9 +57,10 @@ def run(cfg: dict, workdir: Path, client: BedrockClient) -> Iterator[Check]:
     yield Check(OK, "AWS credentials", message)
 
     model, region = client.model_id, cfg.get("region") or ""
+    profile = client.profile or ""
     where = f"{model} in {region}" if region else model
 
-    answers = _timed(lambda: client.converse(PROMPT, max_tokens=MAX_TOKENS), model, region)
+    answers = _timed(lambda: client.converse(PROMPT, max_tokens=MAX_TOKENS), model, region, profile)
     if answers.status != OK:
         yield Check(FAIL, "Model answers", where, answers.advice)
         yield Check(SKIP, "Streaming", "not tried: the model did not answer")
@@ -67,7 +68,7 @@ def run(cfg: dict, workdir: Path, client: BedrockClient) -> Iterator[Check]:
     else:
         yield Check(OK, "Model answers", f"{where}, {answers.detail}")
 
-        streaming = _timed(lambda: client.converse_stream(PROMPT), model, region)
+        streaming = _timed(lambda: client.converse_stream(PROMPT), model, region, profile)
         if streaming.status == OK:
             yield Check(OK, "Streaming", streaming.detail)
         else:
@@ -82,7 +83,7 @@ def run(cfg: dict, workdir: Path, client: BedrockClient) -> Iterator[Check]:
             lambda: reply.append(
                 client.converse(TOOL_PROMPT, tool_specs=[PING_TOOL], max_tokens=TOOL_MAX_TOKENS)
             ),
-            model, region,
+            model, region, profile,
         )
         if tools.status == OK and any("toolUse" in block for block in reply[0].content):
             yield Check(OK, "Tools", "the model called a tool when asked")
@@ -110,12 +111,12 @@ def run(cfg: dict, workdir: Path, client: BedrockClient) -> Iterator[Check]:
         yield Check(OK, "Model list", f"{count} models and inference profiles visible")
 
 
-def _timed(call, model: str, region: str) -> Check:
+def _timed(call, model: str, region: str, profile: str = "") -> Check:
     start = time.monotonic()
     try:
         call()
     except (ClientError, BotoCoreError) as e:
-        return Check(FAIL, "", "", describe_error(e, model, region))
+        return Check(FAIL, "", "", describe_error(e, model, region, profile))
     return Check(OK, "", f"{time.monotonic() - start:.1f} s")
 
 

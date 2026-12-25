@@ -1,10 +1,12 @@
 """What is said when the AWS side stands in the way: a profile that does not exist, a profile
-that needs one more component, an account AWS refuses. And /setup, which names the profile."""
+that needs one more component or a new sign-in, an account AWS refuses. And /setup, which names
+the profile."""
 import ast
 import base64
 import functools
 import importlib.util
 import io
+import json
 import os
 import shutil
 import string
@@ -17,16 +19,26 @@ import boto3
 import botocore.credentials
 import botocore.session
 import pytest
-from botocore.exceptions import BotoCoreError, ClientError, MissingDependencyException, ProfileNotFound
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    MissingDependencyException,
+    ProfileNotFound,
+    SSOTokenLoadError,
+    TokenRetrievalError,
+    UnauthorizedSSOTokenError,
+)
 from rich.console import Console
 from rich.prompt import Prompt
 
 from terminallm import bedrock, cli, doctor, ui, update
+from terminallm.agent import Agent, AgentEvents
 from terminallm.bedrock import BedrockClient, describe_error, profile_names
 from terminallm.config import DEFAULT_CONFIG, load_config
 from terminallm.tools import Permissions
 
-from .conftest import REAL_AWS_SESSION, FakeRuntime
+from .conftest import REAL_AWS_SESSION, FakeRuntime, tool_use
+from .test_agent import SPECS, echo
 
 EVERY_MODEL = "Access to Bedrock models is not allowed for this account"
 ERROR_002 = f"Error 002: {EVERY_MODEL}"
@@ -881,3 +893,288 @@ def test_setup_saves_a_profile_that_does_not_exist_yet_and_says_how_to_make_it(m
     assert "The config profile (new-user) could not be found." in said
     assert "Profiles found here: default, work." in said
     assert "`aws configure --profile new-user`" in said
+
+
+# ── A single sign-on profile without a session ───────────────────────────────
+
+SSO_PROFILES = (
+    "[profile portal]\nsso_start_url = https://made-up.example/start\nsso_region = us-east-1\n"
+    "sso_account_id = 123456789012\nsso_role_name = Someone\nregion = us-east-1\n\n"
+    "[profile portal-new]\nsso_session = made-up-session\nsso_account_id = 123456789012\n"
+    "sso_role_name = Someone\nregion = us-east-1\n\n"
+    "[sso-session made-up-session]\nsso_start_url = https://made-up.example/start\nsso_region = us-east-1\n\n"
+    # Profiles that take a role, and their credentials from another profile.
+    "[profile role]\nrole_arn = arn:aws:iam::123456789012:role/Made-Up\nsource_profile = portal\n\n"
+    "[profile role-new]\nrole_arn = arn:aws:iam::123456789012:role/Made-Up\nsource_profile = portal-new\n\n"
+    "[profile role-of-a-role]\nrole_arn = arn:aws:iam::123456789012:role/Other\nsource_profile = role\n\n"
+    "[profile round]\nrole_arn = arn:aws:iam::123456789012:role/Made-Up\nsource_profile = and-round\n\n"
+    "[profile and-round]\nrole_arn = arn:aws:iam::123456789012:role/Made-Up\nsource_profile = round\n\n"
+    "[profile role-of-nobody]\nrole_arn = arn:aws:iam::123456789012:role/Made-Up\nsource_profile = not-there\n\n"
+    "[profile role-with-a-portal]\nrole_arn = arn:aws:iam::123456789012:role/Made-Up\nsource_profile = portal-new\n"
+    "sso_start_url = https://other.example/start\nsso_region = us-east-1\n\n"
+    # A source without a role is not followed by the AWS library: this profile signs in itself.
+    "[profile portal-with-a-source]\nsso_start_url = https://made-up.example/start\nsso_region = us-east-1\n"
+    "sso_account_id = 123456789012\nsso_role_name = Someone\nsource_profile = portal-new\n\n"
+    "[profile keys]\nregion = us-east-1\n\n"
+    "[profile role-of-keys]\nrole_arn = arn:aws:iam::123456789012:role/Made-Up\nsource_profile = keys\n\n"
+    # As a source, a profile that holds access keys gives its own credentials, whatever role it names.
+    "[profile keys-and-a-portal]\naws_access_key_id = MADE-UP-KEY-ID\naws_secret_access_key = made-up-secret-value\n"
+    "role_arn = arn:aws:iam::123456789012:role/Made-Up\nsource_profile = portal-new\n"
+    "sso_start_url = https://other.example/start\nsso_region = us-east-1\n"
+    "sso_account_id = 123456789012\nsso_role_name = Someone\n\n"
+    "[profile role-of-keys-and-a-portal]\nrole_arn = arn:aws:iam::123456789012:role/Other\n"
+    "source_profile = keys-and-a-portal\n"
+)
+NO_TOKEN = SSOTokenLoadError(error_msg="Token for https://made-up.example/start does not exist")
+NO_SESSION = [
+    NO_TOKEN,
+    SSOTokenLoadError(error_msg="Token for made-up-session does not exist"),
+    UnauthorizedSSOTokenError(),
+    type("DerivedByTheLibrary", (UnauthorizedSSOTokenError,), {})(),  # what recent versions raise for one that ran out
+    TokenRetrievalError(provider="sso", error_msg="Token has expired and refresh failed"),
+]
+ANSWER = ([{"text": "an answer"}], "end_turn")
+
+
+def a_client_of_work(*script) -> BedrockClient:
+    """A client of the profile `work` whose model calls go as `script` says."""
+    return BedrockClient({"model_id": "test.model", "profile": "work"}, client=FakeRuntime(script))
+
+
+@pytest.mark.parametrize(
+    "error", NO_SESSION, ids=["no session", "no session, named", "ran out", "ran out, a derived class", "not renewed"],
+)
+def test_a_single_sign_on_profile_without_a_session_is_told_how_to_sign_in(error):
+    said = describe_error(error, "some.model", "us-east-1", "work")
+
+    assert said.startswith(f"AWS client error: {error}\n")  # the words of the AWS library stay, as before
+    assert "This AWS profile signs in with single sign-on" in said
+    assert "its session is missing on this machine or has run out" in said
+    assert said.endswith("Sign in with `aws sso login --profile work`, then try again.")
+
+
+def test_without_any_profile_the_sign_in_command_names_the_default_one(monkeypatch, tmp_path):
+    """The terminal the command is typed in may name another profile in its environment."""
+    aws_files(monkeypatch, tmp_path, SSO_PROFILES)
+
+    said = describe_error(NO_TOKEN)
+
+    assert "This AWS profile signs in with single sign-on, and its session is missing" in said
+    assert said.endswith("Sign in with `aws sso login --profile default`, then try again.")
+
+
+@pytest.mark.parametrize("variable", ["AWS_PROFILE", "AWS_DEFAULT_PROFILE"])
+def test_the_profile_the_environment_names_is_the_one_to_sign_in_with(monkeypatch, tmp_path, variable):
+    """No profile given to TerminaLLM: the AWS library takes the one of the environment, and the
+    command typed in another terminal has to name it."""
+    aws_files(monkeypatch, tmp_path, SSO_PROFILES)
+    monkeypatch.setenv(variable, "portal")
+
+    said = describe_error(NO_TOKEN)
+
+    assert "This AWS profile signs in with single sign-on, and its session is missing" in said
+    assert "`aws sso login --profile portal`" in said
+
+
+def test_with_both_variables_the_sign_in_command_names_the_one_the_aws_library_takes(monkeypatch, tmp_path):
+    aws_files(monkeypatch, tmp_path, SSO_PROFILES)
+    monkeypatch.setenv("AWS_PROFILE", "portal")
+    monkeypatch.setenv("AWS_DEFAULT_PROFILE", "portal-new")
+    taken = boto3.Session().profile_name
+
+    assert taken in ("portal", "portal-new")
+    assert f"`aws sso login --profile {taken}`" in describe_error(NO_TOKEN)
+
+
+def test_a_profile_of_the_environment_is_spelled_for_the_shell_too(monkeypatch, tmp_path):
+    aws_files(monkeypatch, tmp_path, SSO_PROFILES)
+    monkeypatch.setenv("AWS_PROFILE", "my portal")
+    quoted = '"my portal"' if os.name == "nt" else "'my portal'"
+
+    assert f"`aws sso login --profile {quoted}`" in describe_error(NO_TOKEN)
+
+
+def test_the_profile_given_goes_before_the_one_of_the_environment(monkeypatch, tmp_path):
+    aws_files(monkeypatch, tmp_path, SSO_PROFILES)
+    monkeypatch.setenv("AWS_PROFILE", "portal")
+
+    assert "`aws sso login --profile work`" in describe_error(NO_TOKEN, profile="work")
+
+
+def test_the_profile_is_spelled_for_the_shell_in_the_sign_in_command():
+    quoted = '"my profile"' if os.name == "nt" else "'my profile'"
+
+    assert f"`aws sso login --profile {quoted}`" in describe_error(NO_TOKEN, profile="my profile")
+
+
+def test_a_profile_with_no_spelling_on_windows_leaves_the_sign_in_command_its_placeholder(monkeypatch):
+    monkeypatch.setattr(bedrock, "_for_a_shell", functools.partial(bedrock._for_a_shell, windows=True))
+
+    said = describe_error(NO_TOKEN, profile="%PATH%")
+
+    assert "`aws sso login --profile <name>`" in said and "%PATH%" not in said
+
+
+@pytest.mark.parametrize("in_use, signs_in", [
+    ("role", "portal"),  # a role taken from a profile that holds the address of its portal
+    ("role-new", "portal-new"),  # or from one that points to a session
+    ("role-of-a-role", "portal"),  # however many steps away
+    ("role-with-a-portal", "portal-new"),  # the profile the AWS library takes the credentials from
+    ("role-of-keys-and-a-portal", "keys-and-a-portal"),  # a source with keys is asked for its own
+    ("keys-and-a-portal", "portal-new"),  # the same profile in use takes its role, keys or not
+])
+def test_a_role_taken_from_a_single_sign_on_profile_signs_in_with_that_profile(monkeypatch, tmp_path, in_use, signs_in):
+    """`aws sso login` reads the single sign-on settings of the profile it is given, and a
+    profile that only takes a role has none."""
+    aws_files(monkeypatch, tmp_path, SSO_PROFILES)
+
+    said = describe_error(NO_TOKEN, profile=in_use)
+
+    assert f"This AWS profile takes its credentials from the profile {signs_in}, which signs in with" in said
+    assert "single sign-on, and that session is missing on this machine or has run out." in said
+    assert said.endswith(f"Sign in with `aws sso login --profile {signs_in}`, then try again.")
+
+
+def test_a_role_named_by_the_environment_signs_in_with_its_source_too(monkeypatch, tmp_path):
+    aws_files(monkeypatch, tmp_path, SSO_PROFILES)
+    monkeypatch.setenv("AWS_PROFILE", "role")
+
+    said = describe_error(NO_TOKEN)
+
+    assert "This AWS profile takes its credentials from the profile portal, which signs in with" in said
+    assert "`aws sso login --profile portal`" in said
+
+
+@pytest.mark.parametrize("in_use", [
+    "portal", "portal-new", "portal-with-a-source",  # a profile that signs in itself
+    "round",  # two profiles that name each other
+    "role-of-nobody",  # a source that is in no file
+    "role-of-keys",  # a source that signs in with nothing
+    "keys", "not-in-the-files",
+])
+def test_any_other_profile_keeps_its_own_name_in_the_sign_in_command(monkeypatch, tmp_path, in_use):
+    aws_files(monkeypatch, tmp_path, SSO_PROFILES)
+
+    said = describe_error(NO_TOKEN, profile=in_use)
+
+    assert "This AWS profile signs in with single sign-on, and its session is missing" in said
+    assert said.endswith(f"Sign in with `aws sso login --profile {in_use}`, then try again.")
+
+
+def test_the_profile_in_use_is_never_what_stops_a_message(monkeypatch):
+    def unreadable():
+        raise OSError("the AWS files cannot be read")
+
+    monkeypatch.setattr(botocore.session, "Session", unreadable)
+
+    assert describe_error(NO_TOKEN).endswith("Sign in with `aws sso login`, then try again.")
+
+
+@pytest.mark.parametrize("error", [
+    TokenRetrievalError(provider="env", error_msg="made up"),  # a token of another kind
+    BotoCoreError(),
+])
+def test_any_other_error_of_the_aws_library_keeps_its_own_words(error):
+    assert describe_error(error, "some.model", "us-east-1", "work") == f"AWS client error: {error}"
+
+
+@pytest.mark.parametrize("profile, named, signs_in", [
+    ("portal", "https://made-up.example/start", "portal"),  # the address of the portal, for a profile that holds it
+    ("portal-new", "made-up-session", "portal-new"),  # the name of the session, for a profile that points to one
+    ("role", "https://made-up.example/start", "portal"),  # a role: the session wanted is the one of its source
+    ("role-of-a-role", "https://made-up.example/start", "portal"),
+    ("role-of-keys-and-a-portal", "https://other.example/start", "keys-and-a-portal"),
+    ("keys-and-a-portal", "made-up-session", "portal-new"),
+])
+def test_the_aws_library_refuses_a_profile_without_a_session_in_the_words_this_relies_on(
+    monkeypatch, tmp_path, profile, named, signs_in,
+):
+    """The AWS library itself, on made-up profiles: the home folder of the tests holds no session,
+    and the library looks for one before it asks anything of anyone."""
+    aws_files(monkeypatch, tmp_path, SSO_PROFILES)
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    with pytest.raises(SSOTokenLoadError) as raised:
+        boto3.Session(profile_name=profile).get_credentials().get_frozen_credentials()
+
+    said = describe_error(raised.value, profile=profile)
+
+    assert said.startswith(f"AWS client error: Error loading SSO Token: Token for {named} does not exist\n")
+    assert f"`aws sso login --profile {signs_in}`" in said
+
+
+def test_doctor_gives_the_sign_in_command_with_the_profile_of_the_client(tmp_path):
+    client = a_client_of_work(NO_TOKEN)
+    client.check_credentials = lambda: (True, "sso")
+    client.list_models = lambda: []
+
+    checks = {check.label: check for check in doctor.run(dict(DEFAULT_CONFIG, profile="work"), tmp_path, client)}
+
+    assert checks["Model answers"].status == doctor.FAIL
+    assert "`aws sso login --profile work`" in checks["Model answers"].advice
+
+
+def test_doctor_names_the_profile_whichever_of_its_requests_finds_the_session_gone(tmp_path):
+    """Should the session run out between two requests of the same check-up."""
+    ran_out = UnauthorizedSSOTokenError()
+    client = a_client_of_work(ANSWER, ran_out, ran_out)
+    client.check_credentials = lambda: (True, "sso")
+    client.list_models = lambda: []
+
+    checks = {check.label: check for check in doctor.run(dict(DEFAULT_CONFIG, profile="work"), tmp_path, client)}
+
+    assert checks["Model answers"].status == doctor.OK
+    for label in ("Streaming", "Tools"):
+        assert checks[label].status == doctor.WARN
+        assert "`aws sso login --profile work`" in checks[label].advice
+
+
+def test_print_mode_gives_the_sign_in_command_also_as_json(monkeypatch, tmp_path, capsys, screen):
+    """(`screen` puts back the console that print mode replaces with its own.)"""
+    monkeypatch.chdir(tmp_path)
+    settings = dict(DEFAULT_CONFIG, model_id="test.model", profile="work", memory_enabled=False)
+
+    code = cli.run_print("hello", settings, {}, False, False, as_json=True, client=a_client_of_work(NO_TOKEN))
+
+    report = json.loads(capsys.readouterr().out)
+    assert code == 1 and report["ok"] is False
+    assert "`aws sso login --profile work`" in report["error"]
+
+
+def test_a_session_gives_the_sign_in_command_and_takes_the_message_back(tmp_path, screen):
+    state = cli.AppState(
+        dict(DEFAULT_CONFIG, profile="work", memory_enabled=False), {}, tmp_path, Permissions(mode="deny"),
+    )
+    state.agent.client = state.client = a_client_of_work(NO_TOKEN)
+
+    assert cli.send("hello", state, cli.PrintEvents()) is None
+
+    assert "Sign in with `aws sso login --profile work`, then try again." in screen.getvalue()
+    assert state.agent.messages == []  # nothing was answered: the message can be sent again as it is
+
+
+def test_a_session_saved_without_its_summary_says_how_to_sign_in(tmp_path, capsys):
+    state = cli.AppState(dict(DEFAULT_CONFIG, profile="work"), {}, tmp_path, Permissions(mode="deny"))
+    state.agent.client = state.client = a_client_of_work(ANSWER, NO_TOKEN)
+    cli.send("hello", state, cli.PrintEvents())
+    capsys.readouterr()
+
+    warning = state.save_session(summarize=True)
+
+    assert warning.startswith("Session saved without a summary: AWS client error: Error loading SSO Token")
+    assert "`aws sso login --profile work`" in warning
+
+
+def test_a_compaction_that_fails_for_want_of_a_session_says_how_to_sign_in():
+    """Inside a long turn: the summary request is the one that meets the missing session."""
+    large = ([tool_use("echo", {"v": "one"})], "tool_use", {"inputTokens": 900, "outputTokens": 5})
+    agent = Agent(a_client_of_work(large, NO_TOKEN, ([{"text": "done anyway"}], "end_turn")), SPECS, echo)
+    agent.compact_threshold = 500
+    seen = []
+
+    class Events(AgentEvents):
+        def on_compact(self, tokens_before, done, reason=""):
+            seen.append((done, reason))
+
+    assert agent.send("go", events=Events()).text == "done anyway"
+
+    assert seen[0][0] is False and "`aws sso login --profile work`" in seen[0][1]

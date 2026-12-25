@@ -169,7 +169,10 @@ class Agent:
         try:
             done = self.compact(mid_turn=True, turn_usage=result.usage)
         except (ClientError, BotoCoreError) as e:
-            reason = describe_error(e, getattr(self.client, "model_id", ""), getattr(self.client, "region", "") or "")
+            reason = describe_error(
+                e, getattr(self.client, "model_id", ""), getattr(self.client, "region", "") or "",
+                getattr(self.client, "profile", "") or "",
+            )
         except Exception as e:  # noqa: BLE001 - the turn goes on with the full conversation
             reason = str(e)
         self._compact_failed = not done

@@ -22,6 +22,9 @@ from botocore.exceptions import (
     MissingDependencyException,
     NoCredentialsError,
     ProfileNotFound,
+    SSOTokenLoadError,
+    TokenRetrievalError,
+    UnauthorizedSSOTokenError,
 )
 
 from .config import DEFAULT_MODEL, DEFAULT_REGION
@@ -422,6 +425,68 @@ def _component_missing(exc: MissingDependencyException) -> str:
     )
 
 
+def _needs_a_sign_in(exc: BaseException) -> bool:
+    """The AWS library's three ways of saying that a single sign-on profile has no session it
+    can use: none on this machine, one that ran out, one that could not be renewed."""
+    return isinstance(exc, (SSOTokenLoadError, UnauthorizedSSOTokenError)) or (
+        isinstance(exc, TokenRetrievalError) and exc.kwargs.get("provider") == "sso"
+    )
+
+
+def _profile_in_use(given: str) -> str:
+    """The profile the AWS library works with: the one TerminaLLM was given, else the one the
+    environment names, else the one called default. Empty when that cannot be told."""
+    if given:
+        return given
+    try:
+        return botocore.session.Session().profile or "default"
+    except Exception:  # noqa: BLE001 - a name for a message: never what stops the message
+        return ""
+
+
+def _profile_that_signs_in(name: str) -> str:
+    """The profile whose single sign-on session is the one in question: `name` itself, or the
+    profile it takes a role from (`role_arn` with `source_profile`), however many steps away.
+    `name` when that cannot be told. Only the name of a profile comes out of the AWS files."""
+    try:
+        profiles = botocore.session.Session().full_config.get("profiles", {})
+        current, seen = name, set()
+        while current and current not in seen:
+            seen.add(current)
+            settings = profiles.get(current) or {}
+            # As a source, a profile that holds access keys gives its own credentials: the AWS
+            # library does not take the role it names. Whether keys are there is all that is asked.
+            keys = current != name and ("aws_access_key_id" in settings or "aws_secret_access_key" in settings)
+            if "role_arn" in settings and settings.get("source_profile") and not keys:
+                current = settings["source_profile"]
+            elif "sso_session" in settings or "sso_start_url" in settings:
+                return current
+            else:
+                break
+    except Exception:  # noqa: BLE001 - a name for a message: never what stops the message
+        pass
+    return name
+
+
+def _sign_in_needed(exc: BaseException, profile: str) -> str:
+    """The library's own words, then the command that opens a session: for the profile in use,
+    or for the one it takes its credentials from. The command names the profile, since the
+    terminal it is typed in may have another one in its environment."""
+    in_use = _profile_in_use(profile)
+    signs_in = _profile_that_signs_in(in_use)
+    name = (_for_a_shell(signs_in) or "<name>") if signs_in else ""
+    command = "aws sso login" + (f" --profile {name}" if name else "")
+    whose = (
+        f"This AWS profile takes its credentials from the profile {signs_in}, which signs in with "
+        "single sign-on, and that session" if signs_in != in_use
+        else "This AWS profile signs in with single sign-on, and its session"
+    )
+    return (
+        f"AWS client error: {exc}\n"
+        f"{whose} is missing on this machine or has run out. Sign in with `{command}`, then try again."
+    )
+
+
 def _account_refusal(message: str) -> str:
     """What AWS's words say of a refusal that is about the account: "all" when every model is
     closed to it, "some" for the other answers of that kind, "" for anything else."""
@@ -431,14 +496,17 @@ def _account_refusal(message: str) -> str:
     return "some" if ACCOUNT_REFUSED in words or words == OPERATION_NOT_ALLOWED else ""
 
 
-def describe_error(exc: BaseException, model_id: str = "", region: str = "") -> str:
-    """Turn a boto exception into a short, actionable message."""
+def describe_error(exc: BaseException, model_id: str = "", region: str = "", profile: str = "") -> str:
+    """Turn a boto exception into a short, actionable message. `profile` is the AWS profile the
+    client was given, if any: some advice names it."""
     if isinstance(exc, NoCredentialsError):
         return CREDENTIALS_HELP
     if isinstance(exc, ProfileNotFound):
         return _profile_not_found(exc)
     if isinstance(exc, MissingDependencyException) and "botocore[crt]" in str(exc):
         return _component_missing(exc)
+    if _needs_a_sign_in(exc):
+        return _sign_in_needed(exc, profile)
     if isinstance(exc, ClientError):
         err = exc.response.get("Error", {})
         code, msg = err.get("Code", "Unknown"), err.get("Message", "")
