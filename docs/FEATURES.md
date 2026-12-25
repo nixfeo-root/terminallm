@@ -116,7 +116,7 @@ The suggested values are starting points, not measured optima. A higher `max_tur
 
 ## How far each claim has been checked
 
-"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (931 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change; 112 of them need a pseudo-terminal and are skipped on Windows, and 6 need the shells of Windows and run only there).
+"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (936 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change; 112 of them need a pseudo-terminal and are skipped on Windows, and 6 need the shells of Windows and run only there).
 
 | Area | Automated | Live | Not checked yet |
 |---|---|---|---|

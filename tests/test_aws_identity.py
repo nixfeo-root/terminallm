@@ -915,7 +915,15 @@ SSO_PROFILES = (
     # A source without a role is not followed by the AWS library: this profile signs in itself.
     "[profile portal-with-a-source]\nsso_start_url = https://made-up.example/start\nsso_region = us-east-1\n"
     "sso_account_id = 123456789012\nsso_role_name = Someone\nsource_profile = portal-new\n\n"
-    "[profile keys]\nregion = us-east-1\n"
+    "[profile keys]\nregion = us-east-1\n\n"
+    "[profile role-of-keys]\nrole_arn = arn:aws:iam::123456789012:role/Made-Up\nsource_profile = keys\n\n"
+    # As a source, a profile that holds access keys gives its own credentials, whatever role it names.
+    "[profile keys-and-a-portal]\naws_access_key_id = MADE-UP-KEY-ID\naws_secret_access_key = made-up-secret-value\n"
+    "role_arn = arn:aws:iam::123456789012:role/Made-Up\nsource_profile = portal-new\n"
+    "sso_start_url = https://other.example/start\nsso_region = us-east-1\n"
+    "sso_account_id = 123456789012\nsso_role_name = Someone\n\n"
+    "[profile role-of-keys-and-a-portal]\nrole_arn = arn:aws:iam::123456789012:role/Other\n"
+    "source_profile = keys-and-a-portal\n"
 )
 NO_TOKEN = SSOTokenLoadError(error_msg="Token for https://made-up.example/start does not exist")
 NO_SESSION = [
@@ -949,7 +957,10 @@ def test_without_any_profile_the_sign_in_command_names_the_default_one(monkeypat
     """The terminal the command is typed in may name another profile in its environment."""
     aws_files(monkeypatch, tmp_path, SSO_PROFILES)
 
-    assert describe_error(NO_TOKEN).endswith("Sign in with `aws sso login --profile default`, then try again.")
+    said = describe_error(NO_TOKEN)
+
+    assert "This AWS profile signs in with single sign-on, and its session is missing" in said
+    assert said.endswith("Sign in with `aws sso login --profile default`, then try again.")
 
 
 @pytest.mark.parametrize("variable", ["AWS_PROFILE", "AWS_DEFAULT_PROFILE"])
@@ -959,7 +970,10 @@ def test_the_profile_the_environment_names_is_the_one_to_sign_in_with(monkeypatc
     aws_files(monkeypatch, tmp_path, SSO_PROFILES)
     monkeypatch.setenv(variable, "portal")
 
-    assert "`aws sso login --profile portal`" in describe_error(NO_TOKEN)
+    said = describe_error(NO_TOKEN)
+
+    assert "This AWS profile signs in with single sign-on, and its session is missing" in said
+    assert "`aws sso login --profile portal`" in said
 
 
 def test_with_both_variables_the_sign_in_command_names_the_one_the_aws_library_takes(monkeypatch, tmp_path):
@@ -1006,6 +1020,8 @@ def test_a_profile_with_no_spelling_on_windows_leaves_the_sign_in_command_its_pl
     ("role-new", "portal-new"),  # or from one that points to a session
     ("role-of-a-role", "portal"),  # however many steps away
     ("role-with-a-portal", "portal-new"),  # the profile the AWS library takes the credentials from
+    ("role-of-keys-and-a-portal", "keys-and-a-portal"),  # a source with keys is asked for its own
+    ("keys-and-a-portal", "portal-new"),  # the same profile in use takes its role, keys or not
 ])
 def test_a_role_taken_from_a_single_sign_on_profile_signs_in_with_that_profile(monkeypatch, tmp_path, in_use, signs_in):
     """`aws sso login` reads the single sign-on settings of the profile it is given, and a
@@ -1023,13 +1039,17 @@ def test_a_role_named_by_the_environment_signs_in_with_its_source_too(monkeypatc
     aws_files(monkeypatch, tmp_path, SSO_PROFILES)
     monkeypatch.setenv("AWS_PROFILE", "role")
 
-    assert "`aws sso login --profile portal`" in describe_error(NO_TOKEN)
+    said = describe_error(NO_TOKEN)
+
+    assert "This AWS profile takes its credentials from the profile portal, which signs in with" in said
+    assert "`aws sso login --profile portal`" in said
 
 
 @pytest.mark.parametrize("in_use", [
     "portal", "portal-new", "portal-with-a-source",  # a profile that signs in itself
     "round",  # two profiles that name each other
     "role-of-nobody",  # a source that is in no file
+    "role-of-keys",  # a source that signs in with nothing
     "keys", "not-in-the-files",
 ])
 def test_any_other_profile_keeps_its_own_name_in_the_sign_in_command(monkeypatch, tmp_path, in_use):
@@ -1063,6 +1083,8 @@ def test_any_other_error_of_the_aws_library_keeps_its_own_words(error):
     ("portal-new", "made-up-session", "portal-new"),  # the name of the session, for a profile that points to one
     ("role", "https://made-up.example/start", "portal"),  # a role: the session wanted is the one of its source
     ("role-of-a-role", "https://made-up.example/start", "portal"),
+    ("role-of-keys-and-a-portal", "https://other.example/start", "keys-and-a-portal"),
+    ("keys-and-a-portal", "made-up-session", "portal-new"),
 ])
 def test_the_aws_library_refuses_a_profile_without_a_session_in_the_words_this_relies_on(
     monkeypatch, tmp_path, profile, named, signs_in,

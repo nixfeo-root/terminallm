@@ -454,7 +454,10 @@ def _profile_that_signs_in(name: str) -> str:
         while current and current not in seen:
             seen.add(current)
             settings = profiles.get(current) or {}
-            if "role_arn" in settings and settings.get("source_profile"):
+            # As a source, a profile that holds access keys gives its own credentials: the AWS
+            # library does not take the role it names. Whether keys are there is all that is asked.
+            keys = current != name and ("aws_access_key_id" in settings or "aws_secret_access_key" in settings)
+            if "role_arn" in settings and settings.get("source_profile") and not keys:
                 current = settings["source_profile"]
             elif "sso_session" in settings or "sso_start_url" in settings:
                 return current
