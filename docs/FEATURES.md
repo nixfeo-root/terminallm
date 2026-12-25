@@ -1,6 +1,6 @@
 # TerminaLLM: what it does
 
-A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.18.0** (24 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
+A feature reference for people who present TerminaLLM: site, launch material, demos, answers to prospects. It describes version **0.18.1** (25 December 2026). The README is the user manual; this document says what exists, what it is good for, and how far each claim has been checked.
 
 ## In one paragraph
 
@@ -17,7 +17,7 @@ TerminaLLM is a command-line agent for Amazon Bedrock. A developer starts `termi
 | Source code | Public on GitHub: `nixfeo-root/terminallm`. |
 | Platforms | Developed and used on macOS. The automated tests also pass on Linux and Windows. Interactive use on Windows has not been tried by hand. |
 | Models | Built on Bedrock's Converse API, so it is not tied to one model. Default: `us.amazon.ergo-1.0`. A small agent task (read a file, write a file, run a command) has been run for real on 13 models from 9 providers; see the table of checked models below. File and shell work needs a model that supports tool use. |
-| AWS access | Uses the standard AWS credential chain (SSO, profiles, environment variables, roles, Bedrock API key). TerminaLLM never asks for, reads or stores AWS keys. |
+| AWS access | Uses the standard AWS credential chain (SSO, profiles, environment variables, roles, Bedrock API key). TerminaLLM never asks for, reads or stores AWS keys. A profile made with `aws login` needs a recent AWS library and one more component of it: when the component is missing, TerminaLLM names it and gives the command that adds it. |
 | Where data goes | To Amazon Bedrock in the user's own AWS account. Settings, memory and history are files on the user's machine, under `~/.terminallm`. No TerminaLLM server, no telemetry. |
 
 ## What it can do
@@ -110,13 +110,13 @@ The suggested values are starting points, not measured optima. A higher `max_tur
 |---|---|
 | `terminallm doctor` | Eight checks (settings, hooks, MCP declarations, AWS credentials, model answer, streaming, a real tool call, model listing), each with what to do when it fails. |
 | `terminallm update` | Says whether a newer version is on PyPI and gives the command for the way the copy was installed (uv, pipx or pip). It installs nothing, and asks pypi.org only when the command is typed. |
-| Clear Bedrock errors | Access denied, unknown model, throttling, expired credentials: each is translated into a sentence that says what to do. |
+| Clear Bedrock errors | Access denied, unknown model, throttling, expired credentials: each is translated into a sentence that says what to do. A profile that does not exist comes with the profiles that do and the command that makes one. A refusal of the whole AWS account (`Error 002`) is said to be one, with the case to open with AWS Support; the other answers AWS gives for a restriction on an account say that it is not about the identity, and to try another model before writing to AWS. |
 | Switch model | `/model <id>` during a session, `--model` for one run, `/models` to list what the account can see. |
 | Scripts and CI | `terminallm -p "..."` runs one prompt and exits; changes are refused unless `--yes` is given. `--json` returns one JSON object with the answer, usage, estimated cost and the tools called. |
 
 ## How far each claim has been checked
 
-"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (740 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change; 112 of them need a pseudo-terminal and are skipped on Windows).
+"Live" means run for real against Amazon Bedrock with the default model, on macOS, in a terminal driven by a script. "Automated" means covered by the test suite (893 tests, run on Linux, Windows and macOS with Python 3.11 and 3.12 at every change; 112 of them need a pseudo-terminal and are skipped on Windows, and 6 need the shells of Windows and run only there).
 
 | Area | Automated | Live | Not checked yet |
 |---|---|---|---|
@@ -132,6 +132,7 @@ The suggested values are starting points, not measured optima. A higher `max_tur
 | `--resume`, `/resume` | yes | yes, in a simulated terminal, without a model answering: three saved conversations listed and two of them chosen in turn, one being the conversation taken over from an older version; `/resume clear` and `/clear`; two interactive sessions on the same conversation, the second having chosen it with `/resume`: the first lists it as "(continued in another session)", `/clear` there leaves the saved copy, a message refused by the service changes nothing, and that copy can be chosen from the list | going on with a chosen conversation when the model answers; the warning when two sessions both get an answer in the same conversation (automated tests only); a folder with ten conversations; Windows and Linux |
 | `/export` | yes | yes, in a simulated terminal, on a conversation held with Amazon Nova Lite in an earlier real session and resumed with `--continue` (no model answered during the check) | an export in the session where the model answered; a conversation held with the default model; a long conversation; how the file looks on sites that display Markdown |
 | `doctor` | yes | yes (all green, unknown model, unknown profile, a model that never calls tools; the tool check agrees with the agent task on all 15 models below) | streaming refused, tools refused |
+| What is said when AWS stands in the way (0.18.1) | yes | yes on macOS, on 25 December 2026: a profile that does not exist and a profile made with `aws login` without its component (the credential check of `doctor`, no model call); `/setup` in a simulated terminal (a profile chosen, kept with Enter, removed with `-`, and one that does not exist); the commands that add the component, each run as the tool gives it in copies installed for the test: with `uv tool` (a fresh copy, an older one, and an upgrade afterwards), with pipx (a fresh copy, one with an older AWS library, one with an older component, and an upgrade afterwards), and in an environment made by uv and one made with pip (each with an older AWS library) | a profile made with `aws login` once the component is added and the session signed in; the answers AWS gives when it refuses an account or a model (`Error 002`, `Operation not allowed`, any other message that holds `not allowed for this account`, a model it does not offer to the account): none can be produced on demand, so they are held by the automated tests with made-up answers (the words for `Error 002` follow public reports of it, those for `Operation not allowed` and for a model that is not offered follow AWS's help pages, and the other messages get the words of `Operation not allowed`, on the strength of one public report about the models of one provider); Windows by hand: there, the only check of the spelling of a profile name in the command is six automated tests that hand it to cmd.exe and PowerShell; they run on Windows alone, which so far means on the CI |
 | `update` | yes | yes: against pypi.org, in copies installed for the test with `uv tool`, `uv pip`, pipx and pip (the right command each time), in a copy installed from a file, and with the connection refused or the name not resolved | Windows and Linux by hand; a real release newer than the user's (the test used copies with a lowered version number); a network that drops packets silently |
 | Cost estimate | yes | yes, with placeholder prices | real prices |
 | Status line | yes | yes, in a simulated terminal | its look in real terminal applications |

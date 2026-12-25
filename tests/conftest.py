@@ -17,6 +17,13 @@ import pytest
 RUN_HOME = tempfile.mkdtemp(prefix="terminallm-tests-")
 os.environ["TERMINALLM_HOME"] = os.environ["HOME"] = os.environ["USERPROFILE"] = RUN_HOME
 atexit.register(shutil.rmtree, RUN_HOME, ignore_errors=True)
+# The same for the AWS side of the developer's environment: the tool lists the profiles of the
+# AWS files, and takes a Bedrock API key for credentials. The files are those of the run's home
+# (none), whatever the environment names; no profile and no key come from the environment.
+os.environ["AWS_CONFIG_FILE"] = os.path.join(RUN_HOME, ".aws", "config")
+os.environ["AWS_SHARED_CREDENTIALS_FILE"] = os.path.join(RUN_HOME, ".aws", "credentials")
+for _variable in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_BEARER_TOKEN_BEDROCK"):
+    os.environ.pop(_variable, None)
 
 from terminallm import ui, update  # noqa: E402
 from terminallm.bedrock import BedrockClient  # noqa: E402
@@ -216,10 +223,14 @@ def pypi_is_never_asked():
 
 @pytest.fixture(autouse=True)
 def aws_is_never_asked():
-    """No test builds the real AWS session: the clients of the tests are given a
-    fake runtime (make_client). A test that reaches it fails, even when the code
-    under test swallows the failure, and nothing is sent. Put in place directly,
-    for the reason given in isolated_home."""
+    """No client of a test builds the real AWS session: the clients of the tests are
+    given a fake runtime (make_client). A test that reaches it fails, even when the
+    code under test swallows the failure, and nothing is sent. Put in place directly,
+    for the reason given in isolated_home. One test of test_aws_identity.py puts the
+    real one back on purpose, and a few others there make a session of the AWS
+    library themselves: each with AWS files of its own, which hold nothing the
+    library can use (no such profile, a profile it cannot use, a file it cannot
+    read), so that it refuses before anything is asked of anyone."""
     asked = []
 
     def _get_session(self):

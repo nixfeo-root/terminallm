@@ -50,7 +50,7 @@ In `terminallm/tools.py`: add a spec to `TOOL_SPECS`, a method on `ToolBox`, and
 - Python 3.11+, type hints
 - English for code, UI text and documentation
 - No new dependency without discussion
-- Credentials never appear in code, logs, config or tests; the tool must not read or write AWS credential files
+- Credentials never appear in code, logs, config or tests; the tool must not read or write AWS credential files (it shows the names of the profiles, which it asks of the AWS library)
 - Keep the Bedrock code model-agnostic (Converse API)
 - One bug fix per pull request; open an issue first for a feature
 

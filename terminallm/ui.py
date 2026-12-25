@@ -310,7 +310,7 @@ def print_config_table(cfg: dict) -> None:
         elif isinstance(val, bool):
             shown = "[green]on[/green]" if val else "[red]off[/red]"
         else:
-            shown = escape(str(val))
+            shown = Text(str(val))  # as it is: a profile named "a:key:b" is not a request for an emoji
         table.add_row(label, shown)
     console.print(Panel(table, title="[bold cyan]Configuration[/bold cyan]", border_style="cyan"))
 
@@ -935,9 +935,10 @@ def print_check(check) -> None:
         "fail": "[bold red]✗[/bold red]", "skip": "[dim]-[/dim]",
     }
     detail = f"  [dim]{escape(check.detail)}[/dim]" if check.detail else ""
-    console.print(f"{marks.get(check.status, '?')} {escape(check.label)}{detail}", soft_wrap=True)
+    # emoji=False as in the four helpers above: a profile or a model named "a:key:b" is shown as it is.
+    console.print(f"{marks.get(check.status, '?')} {escape(check.label)}{detail}", soft_wrap=True, emoji=False)
     for line in check.advice.splitlines():
-        console.print(f"    {escape(line)}", soft_wrap=True)
+        console.print(f"    {escape(line)}", soft_wrap=True, emoji=False)
 
 
 def print_doctor_summary(checks: list) -> None:

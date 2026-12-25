@@ -13,10 +13,11 @@ from typing import Optional
 from botocore.exceptions import BotoCoreError, ClientError
 from rich.console import Console
 from rich.prompt import Prompt
+from rich.text import Text
 
 from . import __version__, export, hooks, memory, pricing, ui
 from .agent import Agent, AgentEvents, CompactError, TurnResult
-from .bedrock import BedrockClient, describe_error, visible_text
+from .bedrock import PROFILE_IS_A_NAME, BedrockClient, describe_error, profiles_found, visible_text
 from .config import DEFAULT_CONFIG, config_file, load_config, save_config
 from .skills import (
     Skill,
@@ -811,12 +812,27 @@ def run_setup(state: AppState) -> None:
         "TerminaLLM never stores credentials. It uses the AWS credential chain "
         "(SSO, profiles, environment variables, roles)."
     )
+    ui.print_info(
+        f"{PROFILE_IS_A_NAME} "
+        + (profiles_found() or "No profile was found here: `aws configure --profile <name>` makes one.")
+    )
     current = state.cfg
+    saved = current.get("profile") or ""
+    # Enter keeps what is saved, so going back to no profile needs an answer of its own: a dash,
+    # unless the saved profile is itself called "-" (a space then does it, as it always did).
+    dash_is_none = saved != "-"
     ui.before_question()
     profile = Prompt.ask(
-        "AWS profile (empty = default credential chain)",
-        default=current.get("profile") or "", console=ui.console,
+        # As text, not as markup: a name is shown as it is, whatever signs it holds.
+        Text(
+            f"AWS profile (Enter keeps {saved}, {'-' if dash_is_none else 'a space'} for none: "
+            "the default credential chain)" if saved
+            else "AWS profile (Enter for none: the default credential chain)"
+        ),
+        default=saved, show_default=False, console=ui.console,
     ).strip()
+    if profile == "-" and dash_is_none:
+        profile = ""
     region = Prompt.ask(
         "AWS region", default=current.get("region") or DEFAULT_CONFIG["region"], console=ui.console,
     ).strip()
