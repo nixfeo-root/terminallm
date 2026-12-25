@@ -44,6 +44,9 @@ IN_AN_ENVIRONMENT = {
     "uv pip": f"uv pip install --upgrade {PACKAGE}",
     "pip": f"python -m pip install --upgrade {PACKAGE}",
 }
+# A copy that does not come from PyPI and sits in a tool of uv: only its user can name again
+# what it was installed from.
+FROM_ELSEWHERE = "<what this copy was installed from>"
 
 
 class UpdateError(Exception):
@@ -183,6 +186,50 @@ def _numbers(version: str) -> Optional[tuple[int, ...]]:
 
 # ── How this copy was installed ──────────────────────────────────────────────
 
+def how_to_add(requirement: str) -> tuple[str, bool]:
+    """What to type to add `requirement`, a package with one of its extras ("botocore[crt]"),
+    next to the copy that is running, and whether it has to be typed in the environment that
+    holds this copy (a copy installed as a command has a command that works from anywhere).
+    Nothing is installed here either."""
+    holder = this_environment()
+    if holder == "pipx":
+        # Not `pipx inject`: it leaves alone a package that is there already, as botocore is,
+        # and with --force takes it again from the index, at a version the rest of the copy may
+        # refuse (it then puts everything back and adds nothing). The installer run inside the
+        # copy keeps the package as it is and adds what its extra asks for, at the version that
+        # package wants, also over an older one.
+        return f'pipx runpip {PACKAGE} install "{requirement}"', False
+    if holder == "uv":
+        name = FROM_ELSEWHERE if this_install()[0] == "source" else PACKAGE
+        return f'uv tool install {name} --with "{requirement}"', False
+    if holder == "uv pip":
+        return f'uv pip install "{requirement}"', True
+    return f'python -m pip install "{requirement}"', True
+
+
+def this_environment() -> str:
+    """Which tool holds the environment the running copy sits in, wherever the copy itself
+    comes from: see who_holds. It never raises."""
+    try:
+        try:
+            installer = (metadata.distribution(PACKAGE).read_text("INSTALLER") or "").strip()
+        except metadata.PackageNotFoundError:
+            installer = ""
+        return who_holds(Path(sys.prefix), installer)
+    except Exception:  # noqa: BLE001 - as for this_install: the general answer
+        return "pip"
+
+
+def who_holds(prefix: Path, installer: str = "") -> str:
+    """"uv" or "pipx" for the environment of a command they installed, which keeps their marker
+    at its root `prefix`; "uv pip" or "pip" for any other, after the name the installer wrote
+    about itself."""
+    for name, (marker, _) in INSTALLERS.items():
+        if (prefix / marker).is_file():
+            return name
+    return "uv pip" if installer == "uv" else "pip"
+
+
 def this_install() -> tuple[str, str]:
     """How the copy that is running was installed: see how_installed. It never
     raises: when nothing can be told, the answer is the general one."""
@@ -215,10 +262,7 @@ def how_installed(prefix: Path, package_dir: Path, direct_url: Optional[str], in
     origin = _origin(direct_url)
     if origin:
         return "source", origin
-    for name, (marker, _) in INSTALLERS.items():
-        if (prefix / marker).is_file():
-            return name, ""
-    return ("uv pip" if installer == "uv" else "pip"), ""
+    return who_holds(prefix, installer), ""
 
 
 def _origin(direct_url: Optional[str]) -> str:

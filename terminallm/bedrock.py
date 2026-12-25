@@ -9,14 +9,17 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 import boto3
+import botocore.session
 from botocore.config import Config
 from botocore.exceptions import (
     BotoCoreError,
     ClientError,
+    MissingDependencyException,
     NoCredentialsError,
     ProfileNotFound,
 )
@@ -30,6 +33,47 @@ CREDENTIALS_HELP = (
     "  - environment variables:    AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN\n"
     "  - a Bedrock API key:        AWS_BEARER_TOKEN_BEDROCK"
 )
+
+# What a profile is, for whoever gave the name of an IAM user where a profile was asked for.
+PROFILE_IS_A_NAME = "A profile is a name in the AWS files of this machine, not the name of an IAM user."
+
+# AWS's words when it refuses model calls to an account itself, whatever the identity.
+# The first sentence comes as "Error 002: Access to Bedrock models is not allowed for this
+# account" and closes every model to the account, in every region and for every identity.
+EVERY_MODEL_REFUSED = "access to bedrock models is not allowed for this account"
+# Other answers of the same kind say less: a sentence that ends the same way about something
+# else (the models of one provider), and "Operation not allowed" as the whole message, which
+# AWS documents for a security restriction on an account. Another model may still answer.
+ACCOUNT_REFUSED = "not allowed for this account"
+OPERATION_NOT_ALLOWED = "operation not allowed"
+# And when it does not offer one model to an account: no permission of the identity changes it.
+MODEL_NOT_FOR_THIS_ACCOUNT = "not available for this account"
+
+# A machine set up for a large organization can hold hundreds of profiles: the first ones are
+# named, the others counted.
+MAX_PROFILES_SHOWN = 20
+
+
+def profile_names() -> list[str]:
+    """The names of the profiles in the AWS files of this machine, as the AWS library reads
+    them. Names only: nothing else of those files is looked at here. Empty when they cannot
+    be read."""
+    try:
+        return sorted(botocore.session.Session().available_profiles)
+    except Exception:  # noqa: BLE001 - a file that cannot be read must not hide what was being said
+        return []
+
+
+def profiles_found() -> str:
+    """One sentence naming the profiles of this machine, or nothing when there is none."""
+    names = profile_names()
+    if not names:
+        return ""
+    shown = ", ".join(names[:MAX_PROFILES_SHOWN])
+    more = len(names) - MAX_PROFILES_SHOWN
+    if more > 0:
+        shown += f", and {more} more (`aws configure list-profiles` lists them all)"
+    return f"Profiles found here: {shown}."
 
 
 @dataclass
@@ -126,8 +170,8 @@ class BedrockClient:
             return True, "Bedrock API key"
         try:
             creds = self._get_session().get_credentials()
-        except ProfileNotFound as e:
-            return False, f"{e}. Use /setup or --profile to pick an existing profile."
+        except (ProfileNotFound, MissingDependencyException) as e:
+            return False, describe_error(e)
         except BotoCoreError as e:
             return False, str(e)
         if creds is None:
@@ -323,12 +367,78 @@ class BedrockClient:
 
 # ── Error messages ───────────────────────────────────────────────────────────
 
+# On Windows a command is read by cmd.exe or by PowerShell, sometimes by the bash that comes
+# with Git, and `aws` itself may be a batch file that cmd.exe reads once more. Each pattern
+# lists the signs taken to mean themselves to all of them. As it is: a word of letters and
+# digits of any alphabet, underscores and a few marks, when it does not begin with one of
+# those marks (a first "@" or "-" means something else to PowerShell). Between double quotes:
+# the same signs in any place, a space and a comma. The tests hand such words to cmd.exe and
+# to both PowerShells, on Windows only; no test runs that bash. A word with any other sign
+# gets no spelling at all: some of those signs are acted on even between double quotes
+# (" % $ ` ! ^, and three typographic quotation marks that PowerShell takes for a double
+# quote), bash reads a backslash and may take a slash for a path of its own, and a list of
+# the signs to refuse can only hold the ones somebody thought of.
+_PLAIN_ON_WINDOWS = re.compile(r"\w[\w@+=:.-]*")
+_QUOTED_ON_WINDOWS = re.compile(r"[\w @+=:.,-]+")
+
+
+def _for_a_shell(word: str, windows: bool = os.name == "nt") -> str:
+    """`word` as it has to be typed in a command: as it is, or between quotes when a shell of
+    this system would otherwise split or change it. Empty when no spelling is known to be
+    safe: on Windows, for a word with any sign but the few that cmd.exe and PowerShell both
+    leave alone between double quotes."""
+    if not windows:
+        return shlex.quote(word)
+    if _PLAIN_ON_WINDOWS.fullmatch(word):
+        return word
+    return f'"{word}"' if _QUOTED_ON_WINDOWS.fullmatch(word) else ""
+
+
+def _profile_not_found(exc: ProfileNotFound) -> str:
+    """Which profile is missing, which ones exist, and how to make it."""
+    missing = str(exc.kwargs.get("profile") or "")
+    name = (_for_a_shell(missing) if missing else "") or "<name>"
+    return (
+        f"{exc}.\n{PROFILE_IS_A_NAME} {profiles_found() or 'No profile was found here.'}"
+        f"\nCreate it with `aws configure --profile {name}` (access keys) or "
+        f"`aws configure sso --profile {name}` (single sign-on), "
+        "or pick an existing one with --profile or /setup."
+    )
+
+
+def _component_missing(exc: MissingDependencyException) -> str:
+    """The AWS library asks for one more package: say how to add it to this copy."""
+    from .update import how_to_add  # here, not at the top: `update` is only needed for this sentence
+
+    because = (
+        "This AWS profile signs in with `aws login`, and the AWS library needs one more component for that"
+        if "login" in str(exc).lower() else "The AWS library needs one more component for this"
+    )
+    command, in_its_environment = how_to_add("botocore[crt]")
+    where = ", in the Python environment that runs TerminaLLM," if in_its_environment else ""
+    return (
+        f"{because} (botocore[crt]). Add it{where} with:\n  {command}\n"
+        "then start TerminaLLM again. Or pick another profile with --profile or /setup."
+    )
+
+
+def _account_refusal(message: str) -> str:
+    """What AWS's words say of a refusal that is about the account: "all" when every model is
+    closed to it, "some" for the other answers of that kind, "" for anything else."""
+    words = message.strip().rstrip(".").lower()
+    if EVERY_MODEL_REFUSED in words:
+        return "all"
+    return "some" if ACCOUNT_REFUSED in words or words == OPERATION_NOT_ALLOWED else ""
+
+
 def describe_error(exc: BaseException, model_id: str = "", region: str = "") -> str:
     """Turn a boto exception into a short, actionable message."""
     if isinstance(exc, NoCredentialsError):
         return CREDENTIALS_HELP
     if isinstance(exc, ProfileNotFound):
-        return f"{exc}. Use /setup or --profile to pick an existing profile."
+        return _profile_not_found(exc)
+    if isinstance(exc, MissingDependencyException) and "botocore[crt]" in str(exc):
+        return _component_missing(exc)
     if isinstance(exc, ClientError):
         err = exc.response.get("Error", {})
         code, msg = err.get("Code", "Unknown"), err.get("Message", "")
@@ -357,6 +467,14 @@ def describe_error(exc: BaseException, model_id: str = "", region: str = "") -> 
                 "Changing your own permissions will not help: ask the administrator of the organization, "
                 "or use an account, region or model that the policy allows."
             )
+        if code == "AccessDeniedException" and MODEL_NOT_FOR_THIS_ACCOUNT in msg.lower():
+            return (
+                f"Access denied: {msg}\n"
+                f"AWS does not offer '{model_id}' to this AWS account. It is a restriction on the account: "
+                "IAM permissions and the model access settings do not change it.\n"
+                "Pick another model with /model <id>, or ask AWS for access to this one "
+                "(your AWS account team, or the AWS Sales contact form)."
+            )
         if code == "AccessDeniedException":
             return (
                 f"Access denied: {msg}\nCheck that your identity can call "
@@ -374,6 +492,23 @@ def describe_error(exc: BaseException, model_id: str = "", region: str = "") -> 
             return (
                 f"'{model_id}' does not accept images. Send the message without the image, "
                 "or switch to a model with vision using /model <id>."
+            )
+        refused = _account_refusal(msg) if code == "ValidationException" else ""
+        if refused == "all":
+            return (
+                f"Bedrock refused the request: {msg}\n"
+                "AWS refuses model calls for this whole AWS account, whatever the identity, the model "
+                "or the region: nothing in TerminaLLM or in IAM changes it.\n"
+                "Only AWS lifts it: open a case with AWS Support (Account and billing > Account Activation > "
+                "Bedrock Allowlisting). To go on meanwhile, try credentials of another AWS account (--profile)."
+            )
+        if refused:
+            return (
+                f"Bedrock refused the request: {msg}\n"
+                "AWS gives this answer for a restriction on the AWS account itself, not on your identity: "
+                "its advice for such a restriction is to contact AWS Support.\n"
+                "To see whether every model is refused, try another one with /model <id>. "
+                "To go on meanwhile, try credentials of another AWS account (--profile)."
             )
         if code == "ValidationException":
             return (

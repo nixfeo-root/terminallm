@@ -41,12 +41,14 @@ Developed on macOS; the test suite also runs on Linux and Windows. On Windows, s
 
 ## AWS access
 
-TerminaLLM never asks for, reads or stores AWS keys. It uses the standard AWS credential chain, so whatever already works with the AWS CLI works here:
+TerminaLLM never asks for, reads or stores AWS keys. It uses the standard AWS credential chain, as the AWS CLI does:
 
 - IAM Identity Center: `aws configure sso`, then `aws sso login`
 - a named profile: `terminallm --profile my-profile` (or `AWS_PROFILE`)
 - environment variables, or an IAM role
 - a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK`
+
+A profile is a name in the AWS files of your machine, not the name of an IAM user: `aws configure --profile work` makes one from access keys, `terminallm --profile work` uses it for one run, and `/setup` saves it (answer `-` there to go back to none). When the profile asked for does not exist, TerminaLLM lists the ones that do and gives the command that makes it. A profile made with `aws login` needs a recent AWS library and one more component of it: when the component is missing, TerminaLLM gives the command that adds it to your copy, for example `uv tool install terminallm --with "botocore[crt]"`.
 
 Your identity needs permission to invoke the model, and model access must be enabled in the account and region:
 
@@ -62,6 +64,8 @@ Your identity needs permission to invoke the model, and model access must be ena
 ```
 
 Narrow `Resource` to the models you use. `/models` additionally needs `bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles`; everything else works without them.
+
+Some refusals are not about your identity at all. When AWS answers `Error 002: Access to Bedrock models is not allowed for this account`, it refuses model calls for the whole account: changing the user, the key, the model or the region does not help. TerminaLLM says so; only AWS can lift it, and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) says which case to open.
 
 ### In scripts
 
