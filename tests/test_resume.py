@@ -1594,7 +1594,7 @@ def interactive(monkeypatch, make_client, script, *typed: str, **options) -> int
     client, _ = make_client(script)
     client.check_credentials = lambda: (True, "test credentials")
     monkeypatch.setattr(cli, "BedrockClient", lambda cfg: client)
-    monkeypatch.setattr(ui, "get_prompt_session", lambda completer: Typed(*typed))
+    monkeypatch.setattr(ui, "get_prompt_session", lambda completer, **how: Typed(*typed))
     return cli.run_interactive(dict(DEFAULT_CONFIG), {}, **options)
 
 

@@ -14,7 +14,7 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.formatted_text import HTML
-from prompt_toolkit.history import FileHistory
+from prompt_toolkit.history import FileHistory, InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.styles import Style
 from rich.console import Console, ConsoleOptions, RenderResult
@@ -1124,8 +1124,50 @@ class InputCompleter(Completer):
                 yield Completion(path, start_position=-len(fragment))
 
 
-def get_prompt_session(completer: Optional[Completer] = None) -> PromptSession:
-    ensure_dirs()
+def _owner_only(path: str, create: bool = True) -> None:
+    """Take away what the group and the others may do with this file. Whether
+    its owner may read and write it stays as it is: a file made read-only stays
+    read-only. A file that is missing is made, for its owner only, unless told
+    not to.
+    On macOS and Linux. On Windows a mode only says whether a file is read-only,
+    and nothing changes: the file relies on the protection of the user's folder,
+    like the others kept there.
+    Nothing is raised: what cannot be made or changed is left as it is."""
+    try:
+        if os.path.isfile(path):
+            modes = os.stat(path).st_mode & 0o7777
+            if modes & ~0o600 and not ON_WINDOWS:  # only where there is something to take away
+                os.chmod(path, modes & 0o600)
+        elif create:
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
+    except OSError:
+        pass
+
+
+class _PrivateHistory(FileHistory):
+    """What was typed at the prompt, for the up-arrow key and the suggestions, in
+    a file that only its owner can read. The file is looked at before each line
+    is added, which makes it when it is missing, and once more after: the line
+    is written by prompt_toolkit, which opens the file by its name, and the file
+    may have been removed and made anew in between."""
+
+    def store_string(self, string: str) -> None:
+        _owner_only(str(self.filename))
+        super().store_string(string)
+        _owner_only(str(self.filename), create=False)
+
+
+def get_prompt_session(completer: Optional[Completer] = None, remember: bool = True) -> PromptSession:
+    """The input line. `remember`: what is typed there is added to
+    `input_history` in the settings folder, and what that file holds is offered
+    by the up-arrow key and the suggestions. Without it (memory is disabled) the
+    file is neither read nor written: the up-arrow only knows the lines of the
+    session, and no folder is made for it. A file that is there already, left
+    by an older version, is made its owner's only in both cases."""
+    kept = str(config_dir() / "input_history")
+    if remember:
+        ensure_dirs()
+    _owner_only(kept, create=False)
     bindings = KeyBindings()
 
     @bindings.add("escape", "enter")
@@ -1133,7 +1175,7 @@ def get_prompt_session(completer: Optional[Completer] = None) -> PromptSession:
         event.current_buffer.insert_text("\n")
 
     return PromptSession(
-        history=FileHistory(str(config_dir() / "input_history")),
+        history=_PrivateHistory(kept) if remember else InMemoryHistory(),
         auto_suggest=AutoSuggestFromHistory(),
         completer=completer,
         complete_while_typing=True,

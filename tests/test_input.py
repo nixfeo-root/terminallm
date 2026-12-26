@@ -1,6 +1,10 @@
-"""@file mentions, custom slash commands and input completion."""
+"""@file mentions, custom slash commands, input completion, and what is kept of what is typed."""
 
+import os
+
+import pytest
 from prompt_toolkit.document import Document
+from prompt_toolkit.history import FileHistory
 
 from terminallm import cli, ui
 from terminallm.cli import AppState
@@ -128,3 +132,197 @@ def test_status_bar_follows_the_session_state(make_client, tmp_path):
     cli.send("hello", state, cli.PrintEvents())
     cli.handle_command("/plan", state, cli.PrintEvents())
     assert cli.status_bar(state) == " test.model · context 1,000,000 tokens · about $2.00 · plan mode"
+
+
+# ── What is typed at the prompt ──────────────────────────────────────────────
+
+TYPED_BEFORE = "\n# 2026-01-01 10:00:00\n+typed before\n"  # as the input line writes a line
+
+
+def its_owners_only(path) -> bool:
+    """Windows has no owner-only mode bits: the user profile's protection applies there."""
+    return os.name != "posix" or oct(path.stat().st_mode & 0o777) == "0o600"
+
+
+def an_older_history_file() -> "os.PathLike":
+    """One written by an earlier version: with the modes any new file gets."""
+    kept = config_dir() / "input_history"
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_bytes(TYPED_BEFORE.encode("utf-8"))  # as the input line writes it: no line ending of the system
+    kept.chmod(0o644)
+    return kept
+
+
+def test_what_is_typed_at_the_prompt_is_kept_in_a_file_only_its_owner_can_read():
+    kept = config_dir() / "input_history"
+    history = ui.get_prompt_session().history
+    assert not kept.exists()  # made when the first line is added: a session where nothing is typed leaves none
+    history.append_string("first line")
+    assert "+first line" in kept.read_text(encoding="utf-8") and its_owners_only(kept)
+    # A later session finds the line there, for the up-arrow key and the suggestions.
+    assert list(ui.get_prompt_session().history.load_history_strings()) == ["first line"]
+
+
+def test_an_older_history_file_is_made_its_owners_only_when_a_session_starts():
+    kept = an_older_history_file()
+    history = ui.get_prompt_session().history
+    assert its_owners_only(kept)  # before anything is typed
+    assert list(history.load_history_strings()) == ["typed before"] and kept.read_text(encoding="utf-8") == TYPED_BEFORE
+
+
+def test_an_older_history_file_is_closed_to_the_others_and_its_owner_may_read_and_write_it_as_before(monkeypatch):
+    """Memory enabled or not, whatever its modes were: a file made read-only stays read-only, and
+    what its owner may read and write is neither taken away nor given back. Its modes are set only
+    where there is something to take away."""
+    change, set_by_the_look = os.chmod, []
+
+    def watched(path, mode, **how):
+        set_by_the_look.append(mode)
+        change(path, mode, **how)
+
+    # Ordinary ones; each bit of the group and of the others alone; private already; read-only; write-only;
+    # and one its owner can do nothing with.
+    modes = (0o644, 0o664, 0o666, 0o677, 0o640, 0o620, 0o610, 0o604, 0o602, 0o601, 0o600, 0o400, 0o200,
+             0o444, 0o440, 0o244, 0o044)
+    for remember in (True, False):
+        for before in modes:
+            kept = an_older_history_file()
+            kept.chmod(before)
+            set_by_the_look.clear()
+            try:
+                with monkeypatch.context() as during:
+                    during.setattr(os, "chmod", watched)
+                    ui.get_prompt_session(remember=remember)
+                after = kept.stat().st_mode & 0o777
+            finally:
+                kept.chmod(0o644)  # so that the next round, and the clean-up, can replace it
+            if os.name == "posix":
+                assert oct(after) == oct(before & 0o600), oct(before)
+                # a file that is already private is not touched: a change its owner makes just then is not undone
+                assert bool(set_by_the_look) == bool(before & ~0o600), oct(before)
+            else:  # on Windows a mode only says whether a file is read-only
+                assert bool(after & 0o222) == bool(before & 0o200), oct(before)
+
+
+def test_a_history_file_made_anew_during_a_session_is_its_owners_only_too(monkeypatch):
+    kept = config_dir() / "input_history"
+    history = ui.get_prompt_session().history
+    history.append_string("first line")
+    private_when_written = []  # the file as it is at the moment the input line writes each line to it
+    write = FileHistory.store_string
+
+    def watched(self, line):
+        private_when_written.append(kept.exists() and its_owners_only(kept))
+        write(self, line)
+
+    monkeypatch.setattr(FileHistory, "store_string", watched)
+    kept.unlink()  # removed to forget it, as the README says
+    history.append_string("second line")
+    assert its_owners_only(kept) and "+second line" in kept.read_text(encoding="utf-8")
+    kept.chmod(0o644)  # or opened up by another program
+    history.append_string("third line")
+    assert its_owners_only(kept) and "+third line" in kept.read_text(encoding="utf-8")
+    assert private_when_written == [True, True]  # made so before each line is added, not after
+
+
+def test_a_history_file_removed_as_a_line_is_added_is_not_left_open_to_others(monkeypatch):
+    """The line is written by prompt_toolkit, which opens the file by its name: a file removed just
+    before that is made anew with the modes any file gets. It is looked at once more afterwards."""
+    kept = config_dir() / "input_history"
+    history = ui.get_prompt_session().history
+    write = FileHistory.store_string
+
+    def removed_first(self, line):
+        kept.unlink()
+        write(self, line)
+
+    monkeypatch.setattr(FileHistory, "store_string", removed_first)
+    history.append_string("first line")
+    assert its_owners_only(kept) and "+first line" in kept.read_text(encoding="utf-8")
+
+
+def test_with_memory_disabled_the_history_file_is_neither_read_nor_written():
+    kept = an_older_history_file()
+    history = ui.get_prompt_session(remember=False).history
+    assert list(history.load_history_strings()) == []
+    history.append_string("typed now")
+    assert history.get_strings() == ["typed now"]  # the up-arrow knows the lines of the session
+    assert kept.read_text(encoding="utf-8") == TYPED_BEFORE
+    assert its_owners_only(kept)  # the older file is made its owner's only all the same
+
+
+def test_with_memory_disabled_no_history_file_is_made_and_no_folder_for_it():
+    history = ui.get_prompt_session(remember=False).history
+    history.append_string("typed now")
+    assert not (config_dir() / "input_history").exists() and not config_dir().exists()
+
+
+def test_with_memory_disabled_nothing_is_added_to_a_settings_folder_that_exists():
+    """The usual case: the folder is there, with the settings file that turns memory off."""
+    config_dir().mkdir(parents=True)
+    (config_dir() / "config.json").write_text('{"memory_enabled": false}', encoding="utf-8")
+    ui.get_prompt_session(remember=False).history.append_string("typed now")
+    assert sorted(path.name for path in config_dir().iterdir()) == ["config.json"]
+
+
+def test_a_history_path_that_is_a_folder_is_left_as_it_is_and_does_not_stop_a_session_from_starting():
+    kept = config_dir() / "input_history"
+    kept.mkdir(parents=True)
+    modes = kept.stat().st_mode
+    for remember in (True, False):
+        ui.get_prompt_session(remember=remember)  # it is not a file: nothing is raised
+    ui._owner_only(str(kept))  # nor by the look that comes before a line is added
+    assert kept.is_dir() and kept.stat().st_mode == modes
+
+
+def test_a_history_file_that_cannot_be_made_private_does_not_stop_the_input_line(monkeypatch):
+    def refuses(*args, **kwargs):
+        raise OSError("the modes cannot be changed")
+
+    kept = an_older_history_file()
+    monkeypatch.setattr(os, "chmod", refuses)
+    for remember in (True, False):
+        history = ui.get_prompt_session(remember=remember).history
+        history.append_string("typed now")
+    assert kept.read_text(encoding="utf-8").count("+typed now") == 1  # written once, by the session that remembers
+
+
+def test_a_new_history_file_is_its_owners_only_from_the_start(monkeypatch):
+    """Made so, not changed afterwards: there is no moment when it holds a line and others can read it."""
+    changed = []
+    monkeypatch.setattr(os, "chmod", lambda path, mode, **how: changed.append(mode))
+    history = ui.get_prompt_session().history
+    history.append_string("first line")
+    history.append_string("second line")  # the look before this one finds the file there, already private
+    kept = config_dir() / "input_history"
+    assert "+first line" in kept.read_text(encoding="utf-8") and its_owners_only(kept)
+    assert os.name != "posix" or not changed  # nothing had to be changed afterwards
+
+
+def test_on_windows_the_modes_of_the_history_file_are_never_set(monkeypatch):
+    """A mode only says whether a file is read-only there, and every file reads as open to all:
+    setting it again at each look could only undo what its owner sets at that instant."""
+    changed = []
+    kept = an_older_history_file()
+    monkeypatch.setattr(ui, "ON_WINDOWS", True)
+    monkeypatch.setattr(os, "chmod", lambda path, mode, **how: changed.append(mode))
+    history = ui.get_prompt_session().history
+    history.append_string("typed now")
+    assert "+typed now" in kept.read_text(encoding="utf-8") and not changed
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_session_keeps_what_is_typed_only_where_memory_is_enabled(monkeypatch, make_client, tmp_path, enabled):
+    asked = []
+
+    class NothingTyped:
+        def prompt(self, *args, **kwargs):
+            raise EOFError  # Ctrl+D at the first input line
+
+    client, _ = make_client([])
+    client.check_credentials = lambda: (True, "test credentials")
+    monkeypatch.setattr(cli, "BedrockClient", lambda cfg: client)
+    monkeypatch.setattr(ui, "get_prompt_session", lambda completer, **how: asked.append(how) or NothingTyped())
+    monkeypatch.chdir(tmp_path)
+    assert cli.run_interactive(dict(DEFAULT_CONFIG, memory_enabled=enabled), {}, resume=False) == 0
+    assert asked == [{"remember": enabled}]

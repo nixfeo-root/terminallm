@@ -954,7 +954,8 @@ def run_interactive(
     ui.print_info("Type /help for commands, or start writing.")
     ui.print_rule()
 
-    prompt_session = ui.get_prompt_session(make_completer(state))
+    # What is typed at the prompt is kept for later sessions only where memory is enabled.
+    prompt_session = ui.get_prompt_session(make_completer(state), remember=state.memory_enabled)
     try:
         while True:
             try:

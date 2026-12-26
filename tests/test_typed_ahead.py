@@ -767,7 +767,7 @@ def session(monkeypatch, make_client, tmp_path, script, line, takes, **settings)
     client, runtime = make_client(script)
     client.check_credentials = lambda: (True, "test credentials")
     monkeypatch.setattr(cli, "BedrockClient", lambda cfg: client)
-    monkeypatch.setattr(ui, "get_prompt_session", lambda completer: line)
+    monkeypatch.setattr(ui, "get_prompt_session", lambda completer, **how: line)
     left = holding(monkeypatch, *takes)
     states = []
     real = cli.AppState

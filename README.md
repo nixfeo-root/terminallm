@@ -366,7 +366,7 @@ If the same conversation is open in two terminals, or continued in the meantime 
 - OAuth tokens of remote MCP servers you signed in to are in `~/.terminallm/mcp-tokens.json`, owner-only; `/mcp logout <name>` removes them.
 - Everything is stored locally in `~/.terminallm/` (override with `TERMINALLM_HOME`). Session history keeps the text of the conversation, not tool results. Conversation content is sent to Amazon Bedrock in your AWS account, and nowhere else.
 - Turn all of this off with `"memory_enabled": false` in `~/.terminallm/config.json`. No summary, session or conversation is saved from then on; what was saved before stays until you remove it, and `/resume clear` and `/memory clear` still work.
-- What you type at the prompt is kept in `~/.terminallm/input_history`, with ordinary file permissions, for the up-arrow key and the suggestions, whatever the setting above. Delete that file to forget it.
+- What you type at the prompt is kept in `~/.terminallm/input_history`, for the up-arrow key and the suggestions, in a file readable by you only (on macOS and Linux; on Windows it relies on your user folder's protection). A file left there by an older version is made so when a session starts. With `"memory_enabled": false` nothing is added to that file and it is not read: the up-arrow key then only brings back the lines of the session. Delete the file to forget what it holds.
 - `terminallm update` asks pypi.org for the latest version number, only when you type it; the request carries nothing about you, your project or your conversations.
 - `/export` is apart from all of this: it writes a file only when you ask, in the working directory, with ordinary file permissions. The file contains tool results, shortened.
 
