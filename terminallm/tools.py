@@ -57,7 +57,6 @@ class ApprovalRequest:
     reason: str = ""
     always_key: Optional[str] = None  # None = "always" is not offered
     always_label: str = ""
-    default: bool = False
 
 
 class PermissionStore:
@@ -601,7 +600,7 @@ class ToolBox:
         after = before.replace(old_string, new_string) if replace_all else before.replace(old_string, new_string, 1)
         req = ApprovalRequest(
             kind="edit", title=f"Edit {path}", preview=_diff(before, after, path), lexer="diff",
-            always_key="write", always_label="file changes", default=True,
+            always_key="write", always_label="file changes",
         )
         if not self.permissions.approve(req):
             raise ToolError(f"{self.permissions.denial_message()} {path} was not modified.")
@@ -624,7 +623,7 @@ class ToolBox:
                 preview += f"\n... ({len(content):,} characters in total)"
         req = ApprovalRequest(
             kind="write", title=f"{'Overwrite' if exists else 'Create'} {path}", preview=preview,
-            lexer=lexer, always_key="write", always_label="file changes", default=True,
+            lexer=lexer, always_key="write", always_label="file changes",
         )
         if not self.permissions.approve(req):
             raise ToolError(f"{self.permissions.denial_message()} {path} was not written.")
@@ -705,7 +704,7 @@ class ToolBox:
             raise ToolError(str(e)) from None
         req = ApprovalRequest(
             kind="fetch", title="Fetch a web page", preview=clean, lexer="text",
-            always_key=f"fetch:{host}", always_label=f"pages from {host}", default=True,
+            always_key=f"fetch:{host}", always_label=f"pages from {host}",
         )
         if not self.permissions.approve(req):
             raise ToolError(f"{self.permissions.denial_message()} The page was not fetched.")
@@ -761,7 +760,6 @@ class ToolBox:
         req = ApprovalRequest(
             kind="shell", title="Run a shell command", preview=command, lexer="bash", reason=reason,
             always_key=key, always_label=f"`{key.split(':', 1)[1]}` commands" if key else "",
-            default=False,
         )
         if not self.permissions.approve(req):
             raise ToolError(f"{self.permissions.denial_message()} The command was not run.")

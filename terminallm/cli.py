@@ -173,7 +173,8 @@ class AppState:
 
     def start_mcp(self) -> list[str]:
         """Start configured MCP servers and expose their tools. Returns messages
-        for the user (problems, refusals). Project servers need approval."""
+        for the user (problems, refusals). Project servers need approval, and
+        Ctrl+C at the question about one is a no for that server."""
         from . import mcp_client
 
         configs, notes = mcp_client.load_server_configs(self.workdir)
@@ -185,9 +186,16 @@ class AppState:
                     title=f"Start the MCP server '{cfg.name}' proposed by this project (.mcp.json)",
                     preview=cfg.summary(), lexer="bash",
                     reason="It runs on your machine with your rights. Approve only if you trust this project.",
-                    always_key=cfg.approval_key(), always_label="this server", default=False,
+                    always_key=cfg.approval_key(), always_label="this server",
                 )
-                if not self.permissions.approve(request):
+                try:
+                    allowed = self.permissions.approve(request)
+                except KeyboardInterrupt:
+                    # This question comes before the first input line, where no turn is there to
+                    # be interrupted: Ctrl+C refuses the server, as the end of input does.
+                    ui.console.print()  # the line of the question ends here
+                    allowed = False
+                if not allowed:
                     notes.append(f"MCP server '{cfg.name}' from .mcp.json was not started (not approved).")
                     continue
             approved.append(cfg)
@@ -214,7 +222,7 @@ class AppState:
             request = ApprovalRequest(
                 kind="mcp", title=f"Use the MCP tool {tool.server} / {tool.name}",
                 preview=json.dumps(arguments, indent=2, ensure_ascii=False)[:2000] or "{}", lexer="json",
-                always_key=f"mcp:{tool.server}/{tool.name}", always_label="this tool", default=True,
+                always_key=f"mcp:{tool.server}/{tool.name}", always_label="this tool",
             )
             if not self.permissions.approve(request):
                 return f"Error: {self.permissions.denial_message()} The tool was not called.", True

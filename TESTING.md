@@ -76,12 +76,13 @@ terminallm
 | Try | Expect |
 |---|---|
 | `Fix the bug in calc.py`, and press Enter twice before the diff panel appears | A diff panel, then `Allow?` with y / n / a / p, which waits: the two Enter are not taken as its answer |
+| Press Enter alone at the question | `Enter alone is not an answer: type y, n, a or p.`, and the question again: the file is unchanged, nothing is refused |
 | Answer `n` | File unchanged; the model says it was refused |
 | Ask again, and before the diff panel appears type `then run the tests` and Enter (macOS, Linux) | Under the panel: `Typed before this question: not its answer, kept for the input line: then run the tests`. `Allow?` waits. Answer `n`: when the turn ends the line is in the input line, not sent. Ctrl+C drops it before the next step |
-| Ask again, and before the diff panel appears paste about a hundred lines of text with an empty line among them (macOS, Linux) | `Allow?` waits: no line of the paste is taken as its answer, and the file is unchanged. The start of the paste shows on screen, and a line `That line came with more text right behind it…` may appear: both are expected, and so is `Typed before this question: … (+99 lines)` under the panel. When the turn ends the pasted text is in the input line |
+| Ask again, and before the diff panel appears paste about a hundred lines of text with a line that holds only `y` among them (macOS, Linux) | `Allow?` waits: no line of the paste is taken as its answer, and the file is unchanged. The start of the paste shows on screen, and a line `That line came with more text right behind it…` may appear: both are expected, and so is `Typed before this question: … (+99 lines)` under the panel. When the turn ends the pasted text is in the input line |
 | Answer `y` | File fixed. The pasted text is now in the input line, under `Typed ahead and not sent: it was typed before or at a question` (scroll up to see that line: the pasted text fills the window): Ctrl+C drops it |
 | `Run wc -l notes.txt`, answer `a` | Runs; `Run wc -l calc.py` is then not asked (same first two words) |
-| `Run python3 -c "import calc; print(calc.add(2,3))"` | Only y / n offered: commands with `;`, `(`, `|` and the like cannot be always-allowed |
+| `Run python3 -c "import calc; print(calc.add(2,3))"` | Only y / n offered: commands with `;`, `(`, `|` and the like cannot be always-allowed. Enter alone: `Enter alone is not an answer: type y or n.`, and nothing is run |
 | Answer `p` on a later prompt, quit, restart, `/permissions` | The rule is listed as saved for this project |
 | `/permissions clear` | Rules gone; next change asks again |
 | After an approved change, `/undo` | The file is back as it was, listed as restored; a file the model created is removed |
@@ -137,6 +138,7 @@ Put a server you trust in `~/.terminallm/mcp.json` (format in the README), resta
 | `/mcp` | The server in green with its tools, or in red with the reason |
 | Ask for something that needs one of its tools | Approval prompt showing the tool and its arguments |
 | Put a server in a project's `.mcp.json`, restart there | You are asked before it starts; answering `n` leaves it off |
+| Restart there again, and press Enter alone, then Ctrl+C at that question | `Enter alone is not an answer: type y, n, a or p.`, then `MCP server '…' from .mcp.json was not started (not approved).` and the prompt: no traceback |
 | A remote server with `"auth": "oauth"` in `~/.terminallm/mcp.json`, restart | An address to open; after signing in, the start goes on and its tools are listed |
 | Restart again | No sign-in asked |
 | `/mcp logout <name>`, restart | Sign-in asked again |

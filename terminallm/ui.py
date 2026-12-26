@@ -427,8 +427,8 @@ ON_WINDOWS = os.name == "nt"
 
 def discard_typed_ahead() -> None:
     """Forget the keys typed before a question is shown. An answer has to come
-    after its question: Enter pressed while the model was working must not
-    approve what the model then asks for. This empties the terminal without
+    after its question: a key pressed while the model was working must not
+    answer what the model then asks for. This empties the terminal without
     looking at what it holds: it is for where those keys cannot be taken instead
     (take_typed_ahead), a Windows console or a terminal that cannot be read."""
     try:
@@ -676,9 +676,10 @@ class TypedAhead:
         line. Anything else means the line belongs to a paste, or to text that some
         program types, and is no answer.
         "kept": the line and the text behind it are kept for the input line (`line`
-        is the line read, when it was none of the question's answers). "behind":
-        only what came behind it is kept, the line read being one of the answers,
-        or empty. "keys": nothing but keys that are not text followed, and nothing
+        is the line read, when it was none of the question's answers; an empty one
+        is kept as the line break it was). "behind": only what came behind it is
+        kept, the line read being one of the answers, which is dropped: called
+        without a line. "keys": nothing but keys that are not text followed, and nothing
         is kept. "discarded": the input line cannot be given a text, and what
         followed is dropped. "kept, cut" and "behind, cut": the same, when more
         followed than a take keeps."""
@@ -816,14 +817,22 @@ _ONLY_ITS_START = "\n[dim]Only its start is kept: it was very long.[/dim]"
 _NOT_AN_ANSWER.update({verdict + ", cut": _NOT_AN_ANSWER[verdict] + _ONLY_ITS_START for verdict in ("kept", "behind")})
 
 
+def _enter_alone(choices: list[str]) -> str:
+    """Said when a line with nothing on it was read at a question: Enter pressed by itself.
+    In the style rich gives its own line for a wrong key."""
+    letters = ", ".join(choices[:-1]) + " or " + choices[-1]
+    return f"[prompt.invalid.choice]Enter alone is not an answer: type {letters}.[/prompt.invalid.choice]"
+
+
 class _NotAChoice(Exception):
-    """The line read is none of the question's choices. It holds what rich says of
-    such a line, and the line."""
+    """The line read is none of the question's choices: a wrong key, a line of a
+    paste, or nothing but Enter. It holds what rich says of such a line, and the line."""
 
 
 class _Question(Prompt):
-    """A question that is read once. When the line read is none of its choices,
-    what that line was, a wrong key or a line of a paste, is for the caller to say."""
+    """A question that is read once, and is asked without an answer by default: an
+    empty line is none of its choices. When the line read is none of them, what that
+    line was, a wrong key, a line of a paste or Enter alone, is for the caller to say."""
 
     def on_validate_error(self, value: str, error: InvalidResponse) -> None:
         raise _NotAChoice(error, value)
@@ -831,11 +840,12 @@ class _Question(Prompt):
 
 def ask_permission(req: ApprovalRequest) -> str:
     """Show what a tool wants to do and ask. Returns "yes", "no", "always" or
-    "project". What was typed before the question does not answer it. Where the
-    terminal can be read without line mode, so not on Windows, neither does a
-    line with anything right behind it, as in a paste: only a line typed by
-    itself is an answer. An input that is not a terminal answers as it is
-    written."""
+    "project". No approval question has an answer by default: Enter alone is
+    not one, for any kind of request. What was typed before the question does
+    not answer it. Where the terminal can be read without line mode, so not on
+    Windows, neither does a line with anything right behind it, as in a paste:
+    only a line typed by itself is an answer. An input that is not a terminal
+    answers as it is written, and when it has ended the answer is no."""
     console.print()
     console.print(Panel(
         Syntax(req.preview or " ", req.lexer, theme="ansi_dark", word_wrap=True),
@@ -861,11 +871,15 @@ def ask_permission(req: ApprovalRequest) -> str:
             # terminal is emptied before each asking, which is all that is done there.
             before_question(tuple(choices))
             try:
-                answer = _Question.ask(label, choices=choices, default="y" if req.default else "n", console=console)
+                answer = _Question.ask(label, choices=choices, console=console)
             except _NotAChoice as wrong:
-                # A line of a paste when anything is right behind it; a wrong key otherwise.
+                # A line of a paste when anything is right behind it. Otherwise a wrong key, or
+                # Enter alone, which answers nothing: the letter has to be typed.
                 followed = typed_ahead.keep_behind(wrong.args[1])
-                console.print(_NOT_AN_ANSWER[followed] if followed else wrong.args[0])
+                if followed:
+                    console.print(_NOT_AN_ANSWER[followed])
+                else:
+                    console.print(wrong.args[0] if wrong.args[1].strip() else _enter_alone(choices))
                 continue
             followed = typed_ahead.keep_behind()
             if not followed:
