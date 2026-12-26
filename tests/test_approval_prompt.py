@@ -1,7 +1,9 @@
-"""An approval is answered after it is asked, by a line typed by itself: keys typed before the
-question do not count, and neither does a line that comes with more text right behind it."""
+"""An approval is answered after it is asked, by one of its letters typed by itself: keys typed
+before the question do not count, neither does a line that comes with more text right behind it,
+and neither does Enter alone, whatever is asked."""
 import io
 import os
+import re
 import select
 import signal
 import sys
@@ -20,19 +22,15 @@ from .conftest import NotATerminal
 
 POSIX = pytest.mark.skipif(os.name != "posix", reason="needs a pseudo-terminal")
 
-# A file change: Enter alone means yes.
+# A file change: the four answers.
 WRITE = ApprovalRequest(
-    kind="write", title="Write a.py", preview="x = 2", always_key="write", always_label="file changes", default=True,
-)
-# A server proposed by a project: Enter alone means no, and "y" has to be typed.
-SERVER = ApprovalRequest(
-    kind="mcp-server", title="Start the MCP server 'demo'", preview="python server.py",
-    always_key="mcp-server:demo", always_label="this server", default=False,
+    kind="write", title="Write a.py", preview="x = 2", always_key="write", always_label="file changes",
 )
 # A command with a shell operator: yes or no only, nothing to always allow.
-COMMAND = ApprovalRequest(kind="shell", title="Run ls; pwd", preview="ls; pwd", default=False)
+COMMAND = ApprovalRequest(kind="shell", title="Run ls; pwd", preview="ls; pwd")
 A_PASTE = "as in a paste"  # from the line that says a pasted line is not an answer
 A_WRONG_KEY = "Please select one of the available options"
+ENTER_ALONE = "Enter alone is not an answer"  # from the line that says so, and names the letters
 # Where text is given that must not answer, the person answers "p" unless the case says otherwise.
 # Nothing else gives "project": a line of the text would give yes, no or always, and an input
 # that has ended gives no.
@@ -254,65 +252,71 @@ def test_the_keyboard_is_quiet_after_a_tenth_of_a_second():
 
 
 @POSIX
-@pytest.mark.parametrize("request_, typed_ahead", [
-    (WRITE, b"\n"),  # for this question Enter alone would mean yes
-    (SERVER, b"y\n"),
-    (WRITE, b"a\n"),
-    (WRITE, b"n\n"),
-    (WRITE, b"the next message\n\n"),
-    (WRITE, b"half a li"),
+@pytest.mark.parametrize("typed_ahead", [
+    b"\n",  # Enter alone: taken like the rest, so the question does not even say that it is no answer
+    b"y\n",
+    b"a\n",
+    b"n\n",
+    b"the next message\n\n",
+    b"half a li",
 ])
-def test_what_was_typed_before_a_question_does_not_answer_it(terminal, monkeypatch, request_, typed_ahead):
+def test_what_was_typed_before_a_question_does_not_answer_it(terminal, monkeypatch, typed_ahead):
     master, slave = terminal
     typed(master, typed_ahead)
     left = keys_after_each_question(monkeypatch, master, b"p\n")
-    assert ui.ask_permission(request_) == "project"  # the person's answer, typed once the question is asked
-    assert left == [] and shown().count("Allow?") == 1 and A_PASTE not in shown() and A_WRONG_KEY not in shown()
+    assert ui.ask_permission(WRITE) == "project"  # the person's answer, typed once the question is asked
+    assert left == [] and shown().count("Allow?") == 1
+    assert A_PASTE not in shown() and A_WRONG_KEY not in shown() and ENTER_ALONE not in shown()
 
 
 @POSIX
 def test_the_question_is_asked_once_the_keyboard_is_quiet(terminal, monkeypatch):
-    """A paste made while the model works, still arriving when the question comes: its second
-    piece is an empty line by itself, which is Enter alone. All of it is taken before asking."""
+    """A paste made while the model works, still arriving when the question comes: two of its
+    pieces are an empty line by itself, which is Enter alone, and its last one a `y` by itself,
+    which reads as a yes. All of it is taken before asking."""
     master, slave = terminal
     typed(master, b"the first piece of a paste\n")
     left = keys_after_each_question(monkeypatch, master, b"p\n")
     pieces = arriving_when_waited_for(monkeypatch, master, b"\n", b"its third piece\n", b"\n", b"y\n")
     assert ui.ask_permission(WRITE) == "project"
-    assert left == [] and pieces == [] and shown().count("Allow?") == 1 and A_PASTE not in shown()
+    assert left == [] and pieces == [] and shown().count("Allow?") == 1
+    assert A_PASTE not in shown() and ENTER_ALONE not in shown()
 
 
 @POSIX
-@pytest.mark.parametrize("request_, begins, then, said, kept", [
-    # Then an empty line: Enter alone, yes for a file change. A line that is no answer, with
-    # nothing but Enter behind it, is a wrong key: nothing of it is kept.
-    (WRITE, b"a line of text\n", b"\n", A_WRONG_KEY, ""),
-    (SERVER, b"a line of text\n", b"y\n", A_PASTE, "a line of text\ny"),  # text behind it: all of it is kept
-    (WRITE, b"half a li", b"\n", A_WRONG_KEY, ""),  # a line not ended yet, then Enter: read whole it is no answer
-    (SERVER, b"half a li", b"y\n", A_WRONG_KEY, ""),
+@pytest.mark.parametrize("begins, then, said, kept", [
+    # Then Enter. A line that is no answer, with nothing but Enter behind it, is a wrong key:
+    # nothing of it is kept.
+    (b"a line of text\n", b"\n", A_WRONG_KEY, ""),
+    (b"a line of text\n", b"y\n", A_PASTE, "a line of text\ny"),  # text behind it: all of it is kept
+    (b"half a li", b"\n", A_WRONG_KEY, ""),  # a line not ended yet, then Enter: read whole it is no answer
+    (b"half a li", b"y\n", A_WRONG_KEY, ""),
 ])
 def test_text_that_begins_just_before_the_question_is_printed_is_read_whole(
-    terminal, monkeypatch, request_, begins, then, said, kept,
+    terminal, monkeypatch, begins, then, said, kept,
 ):
     """Nothing typed is thrown away unseen. Here text begins after the last look at the keyboard,
-    and its last piece reads as an answer by itself: the first piece is still in the terminal
-    when that answer is read, so the whole is seen for what it is."""
+    and its last piece is Enter alone, or reads as an answer by itself: the first piece is still
+    in the terminal when that line is read, so the whole is seen for what it is."""
     master, slave = terminal
     begun = text_begins_after_the_look_before_each_question(monkeypatch, master, begins)
     left = keys_after_each_question(monkeypatch, master, then, b"p\n")
-    assert ui.ask_permission(request_) == "project"
+    assert ui.ask_permission(WRITE) == "project"
     assert begun == [] and left == [] and shown().count("Allow?") == 2 and shown().count(said) == 1
+    assert ENTER_ALONE not in shown()  # the line read had text on it
     assert ui.typed_ahead.collect(True) == (kept, False, "question" if kept else "")
 
 
 @POSIX
 @pytest.mark.parametrize("request_, keys, then, answer", [
-    (WRITE, b"\nmore text of a paste\n", b"p\n", "project"),  # an empty line: yes by default
     (WRITE, b"y\nmore text of a paste\n", b"p\n", "project"),
     (WRITE, b"a\nhalf a li", b"p\n", "project"),
-    (SERVER, b"y\nmore text of a paste\n", b"p\n", "project"),
     (WRITE, b"n\nmore text of a paste\n", b"y\n", "yes"),  # a line of a paste does not refuse either
     (COMMAND, b"y\nmore text of a paste\n", b"n\n", "no"),  # nor does it answer a yes-or-no question
+    # An empty line is no answer by itself. With text behind it, it is a line of a paste like
+    # the others, and is told so: not Enter pressed for nothing.
+    (WRITE, b"\nmore text of a paste\n", b"p\n", "project"),
+    (COMMAND, b"\nmore text of a paste\n", b"n\n", "no"),
 ])
 def test_an_answer_with_text_right_behind_it_does_not_count(terminal, monkeypatch, request_, keys, then, answer):
     """A paste that arrives when the question is on screen: one of its lines reads as an answer."""
@@ -320,27 +324,30 @@ def test_an_answer_with_text_right_behind_it_does_not_count(terminal, monkeypatc
     left = keys_after_each_question(monkeypatch, master, keys, then)
     assert ui.ask_permission(request_) == answer  # the person's own answer, typed afterwards
     assert left == [] and shown().count(A_PASTE) == 1 and shown().count("Allow?") == 2
-    assert A_WRONG_KEY not in shown()
+    assert A_WRONG_KEY not in shown() and ENTER_ALONE not in shown()
 
 
 @POSIX
+@pytest.mark.parametrize("line", [b"y", b""])  # a line that reads as a yes, and Enter alone
 @pytest.mark.parametrize("behind", [b"\n" * 50 + b"more text of a paste\n", b"\n" * 50])
-def test_an_answer_with_more_behind_it_than_a_take_keeps_does_not_count(terminal, monkeypatch, behind):
+def test_an_answer_with_more_behind_it_than_a_take_keeps_does_not_count(terminal, monkeypatch, line, behind):
     """What is kept of what came behind the answer is blank, empty lines: the rest is not looked
     at, so it is not taken for Enter pressed again. Nothing of it is text to keep."""
     master, slave = terminal
     monkeypatch.setattr(ui, "TAKE_BYTES", 20)
-    left = keys_after_each_question(monkeypatch, master, b"\n" + behind, b"p\n")
+    left = keys_after_each_question(monkeypatch, master, line + b"\n" + behind, b"p\n")
     assert ui.ask_permission(WRITE) == "project"
     assert left == [] and shown().count(A_PASTE) == 1 and shown().count("Allow?") == 2
-    assert ui.typed_ahead.collect(True) == ("", False, "")
+    assert ENTER_ALONE not in shown() and ui.typed_ahead.collect(True) == ("", False, "")
 
 
 @POSIX
 @pytest.mark.parametrize("line, said, kept", [
-    # Behind an empty line, which reads as a yes; and behind a line that is no answer, kept with it.
-    (b"", "What came behind it is kept for the input line.", "more text of a paste"),
+    # Behind a line that reads as a yes; and behind a line that is no answer, kept with it. An
+    # empty line is one of those: it is the line break it was, and nothing in front of the text.
+    (b"y", "What came behind it is kept for the input line.", "more text of a paste"),
     (b"a pasted line", "The text is kept for the input line.", "a pasted line\nmore text of a paste"),
+    (b"", "The text is kept for the input line.", "more text of a paste"),
 ])
 def test_text_behind_a_line_of_which_only_the_start_is_kept_is_said_to_be_cut(terminal, monkeypatch, line, said, kept):
     master, slave = terminal
@@ -354,11 +361,9 @@ def test_text_behind_a_line_of_which_only_the_start_is_kept_is_said_to_be_cut(te
 
 @POSIX
 @pytest.mark.parametrize("term", ["dumb", "unknown"])
-@pytest.mark.parametrize("request_, typed_ahead", [
-    (WRITE, b"\n"), (SERVER, b"y\n"), (WRITE, b"a\n"), (WRITE, b"then run the tests\n"),
-])
+@pytest.mark.parametrize("typed_ahead", [b"\n", b"y\n", b"a\n", b"then run the tests\n"])
 def test_in_a_dumb_terminal_what_was_typed_before_a_question_does_not_answer_it_either(
-    terminal, monkeypatch, term, request_, typed_ahead,
+    terminal, monkeypatch, term, typed_ahead,
 ):
     """Nothing is kept for the input line there, which could not show it. What was typed is taken
     out of the terminal all the same, and dropped without a word, as in 0.17.2."""
@@ -366,33 +371,36 @@ def test_in_a_dumb_terminal_what_was_typed_before_a_question_does_not_answer_it_
     monkeypatch.setenv("TERM", term)
     typed(master, typed_ahead)
     left = keys_after_each_question(monkeypatch, master, b"p\n")
-    assert ui.ask_permission(request_) == "project"
-    assert left == [] and shown().count("Allow?") == 1
+    assert ui.ask_permission(WRITE) == "project"
+    assert left == [] and shown().count("Allow?") == 1 and ENTER_ALONE not in shown()
     assert "kept" not in shown() and "discarded" not in shown() and ui.typed_ahead.collect(True) == ("", False, "")
 
 
 @POSIX
-def test_in_a_dumb_terminal_a_paste_made_at_the_question_is_refused_and_said_to_be_discarded(terminal, monkeypatch):
+@pytest.mark.parametrize("line", [b"y", b"", b"a pasted line"])  # reads as a yes; Enter alone; no answer
+def test_in_a_dumb_terminal_a_paste_made_at_the_question_is_refused_and_said_to_be_discarded(
+    terminal, monkeypatch, line,
+):
     master, slave = terminal
     monkeypatch.setenv("TERM", "dumb")
-    left = keys_after_each_question(monkeypatch, master, b"\nmore text of a paste\n", b"p\n")
+    left = keys_after_each_question(monkeypatch, master, line + b"\nmore text of a paste\n", b"p\n")
     assert ui.ask_permission(WRITE) == "project"
     assert left == [] and shown().count("as in a paste: it is not an answer, and that text was discarded") == 1
-    assert ui.typed_ahead.kept == ""
+    assert ui.typed_ahead.kept == "" and ENTER_ALONE not in shown() and A_WRONG_KEY not in shown()
 
 
 @POSIX
-@pytest.mark.parametrize("request_, alone", [(WRITE, b"\n"), (SERVER, b"y\n"), (WRITE, b"a\n")])
-def test_a_line_that_arrives_by_itself_is_no_answer_when_more_text_follows_it_closely(
-    terminal, monkeypatch, request_, alone,
-):
+@pytest.mark.parametrize("alone", [b"y\n", b"a\n", b"\n"])
+def test_a_line_that_arrives_by_itself_is_no_answer_when_more_text_follows_it_closely(terminal, monkeypatch, alone):
     """Text given a line at a time: the line that reads as a yes has nothing behind it yet when it
-    is read. The rest comes while the tool looks behind it."""
+    is read. The rest comes while the tool looks behind it. The same goes for an empty line, which
+    is then a line of that text and not Enter pressed for nothing."""
     master, slave = terminal
     left = keys_after_each_question(monkeypatch, master, alone, b"p\n")
     pieces = arriving_when_waited_for(monkeypatch, master, b"the text goes on\n", b"and on\n")
-    assert ui.ask_permission(request_) == "project"
+    assert ui.ask_permission(WRITE) == "project"
     assert left == [] and pieces == [] and shown().count(A_PASTE) == 1 and shown().count("Allow?") == 2
+    assert ENTER_ALONE not in shown()
 
 
 @POSIX
@@ -405,7 +413,7 @@ def test_a_pasted_line_that_is_no_answer_is_not_taken_for_a_wrong_key(terminal, 
     pieces = arriving_when_waited_for(monkeypatch, master, *([] if at_once else rest))
     assert ui.ask_permission(WRITE) == "project"
     assert left == [] and pieces == [] and shown().count(A_PASTE) == 1 and shown().count("Allow?") == 2
-    assert A_WRONG_KEY not in shown()
+    assert A_WRONG_KEY not in shown() and ENTER_ALONE not in shown()
 
 
 @POSIX
@@ -418,16 +426,17 @@ def test_a_wrong_key_typed_by_a_person_is_told_so_and_asked_again(terminal, monk
     master, slave = terminal
     left = keys_after_each_question(monkeypatch, master, keys, then)
     assert ui.ask_permission(request_) == answer
-    assert left == [] and shown().count(A_WRONG_KEY) == 1 and shown().count("Allow?") == 2 and A_PASTE not in shown()
+    assert left == [] and shown().count(A_WRONG_KEY) == 1 and shown().count("Allow?") == 2
+    assert A_PASTE not in shown() and ENTER_ALONE not in shown()
 
 
 @POSIX
-@pytest.mark.parametrize("keys, answer", [(b"p\n\n", "project"), (b"\n\n", "yes"), (b"y\n  \n", "yes")])
+@pytest.mark.parametrize("keys, answer", [(b"p\n\n", "project"), (b"y\n\n\n", "yes"), (b"y\n  \n", "yes")])
 def test_enter_pressed_again_behind_an_answer_is_not_a_paste(terminal, monkeypatch, keys, answer):
     master, slave = terminal
     keys_after_each_question(monkeypatch, master, keys)
     assert ui.ask_permission(WRITE) == answer
-    assert A_PASTE not in shown() and shown().count("Allow?") == 1
+    assert A_PASTE not in shown() and ENTER_ALONE not in shown() and shown().count("Allow?") == 1
 
 
 @POSIX
@@ -448,19 +457,19 @@ def test_text_that_arrives_just_as_line_mode_comes_back_does_not_answer(terminal
 
 
 @POSIX
-@pytest.mark.parametrize("request_, line, at, count, gap", [
+@pytest.mark.parametrize("line, at, count, gap", [
     # Given as fast as the terminal takes it, 42,000 characters: more than a terminal holds on
     # either system (about 1,000 on macOS; some 12,000 on Linux, read in its source, not measured).
-    (WRITE, b"", 650, 800, 0),  # an empty line: Enter alone, which means yes for a file change
-    (WRITE, b"", 300, 800, 0),
-    (WRITE, b"", 5, 800, 0),
-    (WRITE, b"a", 650, 800, 0),
-    (SERVER, b"y", 650, 800, 0),
-    (WRITE, b"", 150, 200, 0.03),
-    (WRITE, b"", 30, 60, 0.3),  # the pieces of a slow paste: the question is on screen before the last one
-    (SERVER, b"y", 30, 60, 0.3),
+    (b"y", 650, 800, 0),  # a line that reads as a yes
+    (b"y", 300, 800, 0),
+    (b"y", 5, 800, 0),
+    (b"a", 650, 800, 0),
+    (b"", 650, 800, 0),  # an empty line: Enter alone, which is no answer wherever it comes
+    (b"y", 150, 200, 0.03),
+    (b"y", 30, 60, 0.3),  # the pieces of a slow paste: the question is on screen before the last one
+    (b"", 30, 60, 0.3),
 ])
-def test_a_paste_still_arriving_does_not_answer_a_question(terminal, request_, line, at, count, gap):
+def test_a_paste_still_arriving_does_not_answer_a_question(terminal, line, at, count, gap):
     """A paste larger than a terminal holds, made while the model works, with a line in it that
     reads as a yes. The question that follows is answered by the person, not by that line."""
     master, slave = terminal
@@ -469,36 +478,37 @@ def test_a_paste_still_arriving_does_not_answer_a_question(terminal, request_, l
     paste = b"\n".join(lines) + b"\n"
     pieces = [paste[start:start + 1024] for start in range(0, len(paste), 1024)]
     typed(master, b"\n")  # typed first, so that the question comes when the paste has begun
-    assert answer_while(master, request_, pieces, gap) == "project"
+    assert answer_while(master, WRITE, pieces, gap) == "project"
 
 
 @POSIX
-@pytest.mark.parametrize("request_, pieces, gap", [
-    # A line at a time, the fourth one empty.
-    (WRITE, [b"line one\n", b"line two\n", b"line three\n", b"\n", b"line five\n", b"line six\n"], 0.02),
-    # A key at a time. The last key comes with its line end: an Enter given by itself would answer
-    # if the machine held this test up for a tenth of a second just before it, which is the limit
-    # the README states and not what is tried here.
-    (WRITE, [bytes([key]) for key in b"one\ntwo\n\nfour\nfiv"] + [b"e\n"], 0.005),
-    (SERVER, [bytes([key]) for key in b"one\ny\nthree\nfou"] + [b"r\n"], 0.005),
+@pytest.mark.parametrize("pieces, gap", [
+    # A line at a time, the fourth one a `y` by itself.
+    ([b"line one\n", b"line two\n", b"line three\n", b"y\n", b"line five\n", b"line six\n"], 0.02),
+    # A key at a time. The `y` and its Enter would answer if the machine held this test up for a
+    # tenth of a second both just in front of them and just behind them, which is the limit the
+    # README states and not what is tried here.
+    ([bytes([key]) for key in b"one\ny\nthree\nfou"] + [b"r\n"], 0.005),
+    # With an empty line in place of the `y`: Enter alone, which is no answer however it arrives.
+    ([b"line one\n", b"line two\n", b"line three\n", b"\n", b"line five\n", b"line six\n"], 0.02),
+    ([bytes([key]) for key in b"one\ntwo\n\nfour\nfive\n"], 0.005),
 ])
 @pytest.mark.parametrize("at_the_question", [True, False])
-def test_text_that_comes_a_line_or_a_key_at_a_time_does_not_answer_either(
-    terminal, request_, pieces, gap, at_the_question,
-):
+def test_text_that_comes_a_line_or_a_key_at_a_time_does_not_answer_either(terminal, pieces, gap, at_the_question):
     """What a program that types does, or a link that passes keys on one by one: each line is in
     the terminal before the next one has come. Begun once the question is on screen, or before it."""
     master, slave = terminal
-    assert answer_while(master, request_, pieces, gap, at_the_question) == "project"
+    assert answer_while(master, WRITE, pieces, gap, at_the_question) == "project"
 
 
 @POSIX
 def test_pieces_a_few_hundredths_of_a_second_apart_do_not_answer(terminal):
-    """Made before the question: the middle piece is an empty line by itself. That the question is
-    asked only once is checked without a clock, by test_the_question_is_asked_once_the_keyboard_is_quiet."""
+    """Made before the question: the middle piece is a `y` by itself, which reads as a yes. That the
+    question is asked only once is checked without a clock, by
+    test_the_question_is_asked_once_the_keyboard_is_quiet."""
     master, slave = terminal
     typed(master, b"the first piece of a paste\n")
-    assert answer_while(master, WRITE, [b"", b"\n", b"its third piece\n"], 0.03) == "project"
+    assert answer_while(master, WRITE, [b"", b"y\n", b"its third piece\n"], 0.03) == "project"
 
 
 @POSIX
@@ -522,8 +532,9 @@ def test_what_was_typed_before_a_question_is_kept_for_the_input_line(terminal, m
     # A first line that is no answer is text like the rest: all of it is kept.
     (b"a first pasted line\na second one\n\na fourth one\n", "The text is kept for the input line.",
      "a first pasted line\na second one\n\na fourth one"),
-    # A first line that reads as an answer, or is empty, says nothing of its own: what came behind it is kept.
-    (b"\nthe rest of a paste\n", "What came behind it is kept for the input line.", "the rest of a paste"),
+    # An empty first line too: it is the line break it was, and nothing in front of the text.
+    (b"\nthe rest of a paste\n", "The text is kept for the input line.", "the rest of a paste"),
+    # A first line that reads as an answer says nothing of its own: what came behind it is kept.
     (b"y\nthe rest of a paste\nhalf a li", "What came behind it is kept for the input line.",
      "the rest of a paste\nhalf a li"),
 ])
@@ -538,12 +549,16 @@ def test_a_paste_made_at_the_question_is_kept_for_the_input_line(terminal, monke
 @POSIX
 @pytest.mark.parametrize("request_, keys, then, answer, kept", [
     (WRITE, b"y\n\x1b[A", b"p\n", "project", ""),  # an arrow key right behind the answer
-    (WRITE, b"\n\x01\x02", b"p\n", "project", ""),  # Enter alone, yes by default, and two Ctrl keys
-    (SERVER, b"y\n\x1b[201~", b"p\n", "project", ""),  # the mark that ends a paste
+    (WRITE, b"a\n\x01\x02", b"p\n", "project", ""),  # two Ctrl keys
+    (WRITE, b"y\n\x1b[201~", b"p\n", "project", ""),  # the mark that ends a paste
     # The start of a string of the terminal's own, as in text copied from a log: what follows it is text.
-    (WRITE, b"\n\x1b]0;copied from a log\nsecond pasted line\n", b"p\n", "project",
+    (WRITE, b"y\n\x1b]0;copied from a log\nsecond pasted line\n", b"p\n", "project",
      "]0;copied from a log\nsecond pasted line"),
     (COMMAND, b"y\n\x1bPlease do not\n", b"n\n", "no", "Please do not"),
+    # Behind Enter alone as well, which is then a line of a paste and not Enter pressed for nothing.
+    (WRITE, b"\n\x01\x02", b"p\n", "project", ""),
+    (WRITE, b"\n\x1b]0;copied from a log\nsecond pasted line\n", b"p\n", "project",
+     "]0;copied from a log\nsecond pasted line"),
 ])
 def test_an_answer_with_keys_that_are_not_text_right_behind_it_does_not_count(
     terminal, monkeypatch, request_, keys, then, answer, kept,
@@ -554,7 +569,7 @@ def test_an_answer_with_keys_that_are_not_text_right_behind_it_does_not_count(
     left = keys_after_each_question(monkeypatch, master, keys, then)
     assert ui.ask_permission(request_) == answer  # the person's own answer, typed afterwards
     assert left == [] and shown().count(A_PASTE) == 1 and shown().count("Allow?") == 2
-    assert ("kept for the input line" in shown()) == bool(kept)
+    assert ("kept for the input line" in shown()) == bool(kept) and ENTER_ALONE not in shown()
     assert ui.typed_ahead.collect(True) == (kept, False, "question" if kept else "")
 
 
@@ -598,7 +613,7 @@ def test_the_end_of_input_typed_at_the_question_is_a_no(terminal, monkeypatch):
     """Ctrl+D on an empty line: the terminal tells whoever reads that nothing more will come."""
     master, slave = terminal
     left = keys_after_each_question(monkeypatch, master, b"\x04")
-    assert ui.ask_permission(WRITE) == "no"  # for a question whose answer by default is yes
+    assert ui.ask_permission(WRITE) == "no"
     assert left == [] and shown().count("Allow?") == 1
 
 
@@ -634,6 +649,205 @@ def test_on_windows_the_console_is_emptied_before_each_asking_and_nothing_is_loo
     assert ui.ask_permission(WRITE) == "project"
     assert dropped == list("y\r") + ["\r"] and waiting == [] and keyboard.read() == "the next line\n"
     assert shown().count(A_WRONG_KEY) == 1 and A_PASTE not in shown()
+
+
+# ── No answer by default ─────────────────────────────────────────────────────
+
+@POSIX
+@pytest.mark.parametrize("request_, letters, then, answer", [
+    (WRITE, "y, n, a or p", b"y\n", "yes"),
+    (WRITE, "y, n, a or p", b"n\n", "no"),
+    (WRITE, "y, n, a or p", b"a\n", "always"),
+    (COMMAND, "y or n", b"y\n", "yes"),
+    (COMMAND, "y or n", b"n\n", "no"),
+])
+def test_enter_alone_is_not_an_answer(terminal, monkeypatch, request_, letters, then, answer):
+    """No approval question has an answer by default, whatever is asked: the letter has to be typed."""
+    master, slave = terminal
+    left = keys_after_each_question(monkeypatch, master, b"\n", then)
+    assert ui.ask_permission(request_) == answer
+    assert left == [] and shown().count("Allow?") == 2
+    assert shown().count(f"{ENTER_ALONE}: type {letters}.") == 1
+    assert A_WRONG_KEY not in shown() and A_PASTE not in shown()
+    assert ui.typed_ahead.collect(True) == ("", False, "")  # and nothing of it waits for the input line
+
+
+@POSIX
+@pytest.mark.parametrize("nothing", [b"\n", b"   \n", b"\t\n"])
+def test_enter_alone_is_no_answer_however_often_it_is_pressed(terminal, monkeypatch, nothing):
+    """Blanks in front of it change nothing: there is no letter on that line."""
+    master, slave = terminal
+    left = keys_after_each_question(monkeypatch, master, nothing, nothing, nothing, b"p\n")
+    assert ui.ask_permission(WRITE) == "project"
+    assert left == [] and shown().count(ENTER_ALONE) == 3 and shown().count("Allow?") == 4
+    assert A_WRONG_KEY not in shown() and A_PASTE not in shown()
+
+
+@POSIX
+def test_enter_pressed_several_times_in_a_row_is_told_once(terminal, monkeypatch):
+    """Enter pressed again right behind Enter alone is neither a paste nor a line to answer once
+    more: it is dropped, and the question is asked again once."""
+    master, slave = terminal
+    left = keys_after_each_question(monkeypatch, master, b"\n\n\n", b"y\n")
+    assert ui.ask_permission(WRITE) == "yes"
+    assert left == [] and shown().count(ENTER_ALONE) == 1 and shown().count("Allow?") == 2
+    assert A_PASTE not in shown()
+
+
+@POSIX
+def test_the_end_of_input_typed_behind_enter_alone_is_a_no(terminal, monkeypatch):
+    master, slave = terminal
+    left = keys_after_each_question(monkeypatch, master, b"\n", b"\x04")
+    assert ui.ask_permission(WRITE) == "no"
+    assert left == [] and shown().count(ENTER_ALONE) == 1 and shown().count("Allow?") == 2
+
+
+@POSIX
+def test_enter_alone_leaves_a_line_begun_before_the_question_as_it_was(terminal, monkeypatch):
+    """The line being typed when the question came waits for the input line, not ended: Enter
+    at the question is neither an answer nor the end of that line, with blanks in front of it
+    or without, and those blanks are not added to it."""
+    master, slave = terminal
+    typed(master, b"half a li")
+    left = keys_after_each_question(monkeypatch, master, b"\n", b"   \n", b"y\n")
+    assert ui.ask_permission(WRITE) == "yes"
+    assert left == [] and shown().count(ENTER_ALONE) == 2 and shown().count("Allow?") == 3
+    assert ui.typed_ahead.kept == "half a li"  # not ended, and no blank added
+    typed(master, b"ne")  # the person goes on typing it
+    assert ui.typed_ahead.collect(True) == ("half a line", False, "question")
+
+
+@POSIX
+@pytest.mark.parametrize("nothing", [b"", b"   "])  # an empty line of the paste, or one of blanks
+def test_an_empty_line_of_a_paste_ends_the_line_begun_before_the_question(terminal, monkeypatch, nothing):
+    """Kept as the line break it was: the text behind it does not go on the line that was being
+    typed when the question came."""
+    master, slave = terminal
+    typed(master, b"half a li")
+    left = keys_after_each_question(monkeypatch, master, nothing + b"\nmore text of a paste\n", b"p\n")
+    assert ui.ask_permission(WRITE) == "project"
+    assert left == [] and shown().count(A_PASTE) == 1 and ENTER_ALONE not in shown()
+    assert ui.typed_ahead.kept == "half a li" + nothing.decode() + "\nmore text of a paste\n"
+    assert ui.typed_ahead.collect(True) == (
+        "half a li" + nothing.decode() + "\nmore text of a paste", False, "question",
+    )
+
+
+@POSIX
+def test_a_letter_typed_between_enter_alone_and_the_question_asked_again_does_not_answer(terminal, monkeypatch):
+    """The keyboard is taken before each asking, each one that follows Enter alone too: a letter
+    that falls between the line that says so and the question is not the answer to it, the first
+    time Enter is pressed alone and the next."""
+    master, slave = terminal
+    say = ui._enter_alone
+
+    def the_letter_is_typed_as_the_line_is_said(choices):
+        typed(master, b"y\n")
+        return say(choices)
+
+    monkeypatch.setattr(ui, "_enter_alone", the_letter_is_typed_as_the_line_is_said)
+    left = keys_after_each_question(monkeypatch, master, b"\n", b"\n", b"p\n")
+    assert ui.ask_permission(WRITE) == "project"
+    assert left == [] and shown().count(ENTER_ALONE) == 2 and shown().count("Allow?") == 3
+    assert shown().count("What you typed before this question was discarded.") == 2
+    assert ui.typed_ahead.collect(True) == ("", False, "")
+
+
+@pytest.mark.parametrize("request_, lines, answer, asked, unread", [
+    (WRITE, "\ny\nthe next line\n", "yes", 2, "the next line\n"),
+    (WRITE, "\n  \n\np\n", "project", 4, ""),
+    # The line written behind the empty one answers the same question, not the next one. Up to
+    # 0.18.2 an empty line refused a command: this `y`, written for what came next, now runs it.
+    (COMMAND, "\ny\n", "yes", 2, ""),
+    (WRITE, "\n", "no", 2, ""),  # the input ends with nothing answered: no, as for any input that has ended
+    (COMMAND, "\n\n", "no", 3, ""),
+])
+def test_an_empty_line_is_no_answer_when_the_input_is_not_a_terminal_either(
+    monkeypatch, request_, lines, answer, asked, unread,
+):
+    """A script that gave an empty line for an answer gets the question again, whatever that line
+    stood for: the line it writes next answers that same question, and when its input ends there
+    the answer is no."""
+    piped = io.StringIO(lines)
+    monkeypatch.setattr(sys, "stdin", piped)
+    monkeypatch.setattr(ui, "console", Console(file=io.StringIO(), width=200))
+    assert ui.ask_permission(request_) == answer
+    assert shown().count("Allow?") == asked and shown().count(ENTER_ALONE) == asked - 1
+    assert piped.read() == unread and A_WRONG_KEY not in shown() and A_PASTE not in shown()
+
+
+def test_on_windows_enter_alone_is_not_an_answer_either(monkeypatch):
+    """Nothing is looked for behind a line there: an empty one is told so, and the question is
+    asked again, once the console has been emptied as before any asking."""
+    waiting, dropped, lines_read = list("\r"), [], []
+
+    class Keyboard(io.StringIO):
+        def isatty(self):
+            return True
+
+        def readline(self, *size):
+            line = super().readline(*size)
+            lines_read.append(line)
+            if lines_read == ["\n"]:
+                waiting.extend("y\r")  # typed right behind the first Enter alone: in the console by now
+            return line
+
+    console_keys = types.SimpleNamespace(kbhit=lambda: bool(waiting), getwch=lambda: dropped.append(waiting.pop(0)))
+    monkeypatch.setitem(sys.modules, "msvcrt", console_keys)
+    monkeypatch.setattr(ui, "ON_WINDOWS", True)
+    keyboard = Keyboard("\n\ny\nthe next line\n")
+    monkeypatch.setattr(sys, "stdin", keyboard)
+    monkeypatch.setattr(ui, "console", Console(file=io.StringIO(), width=80))
+    assert ui.ask_permission(WRITE) == "yes"
+    assert shown().count(ENTER_ALONE) == 2 and shown().count("Allow?") == 3
+    # Enter typed before the question went, and so did the letter typed behind Enter alone.
+    assert dropped == ["\r", "y", "\r"] and waiting == [] and keyboard.read() == "the next line\n"
+
+
+@pytest.mark.parametrize("request_, question", [
+    (WRITE, "p = always in this project (saved) [y/n/a/p]: "),
+    (COMMAND, "Allow? y = yes, n = no [y/n]: "),
+])
+def test_the_question_shows_its_letters_and_no_answer_for_enter(monkeypatch, request_, question):
+    """Nothing in parentheses behind the letters, where the answer that Enter gives would be shown."""
+    monkeypatch.setattr(sys, "stdin", io.StringIO("n\n"))
+    monkeypatch.setattr(ui, "console", Console(file=io.StringIO(), width=200))
+    assert ui.ask_permission(request_) == "no"
+    assert shown().endswith(question)
+
+
+def test_the_line_for_enter_alone_names_the_letters_of_the_question_and_looks_like_the_one_for_a_wrong_key(monkeypatch):
+    """Its style is the one rich has for an answer that is none of the choices, which rich gives its
+    own line for a wrong key. As both are printed at the question they come out in the same colour,
+    and none of the markup is left to read."""
+    assert ui._enter_alone(["y", "n"]) == (
+        "[prompt.invalid.choice]Enter alone is not an answer: type y or n.[/prompt.invalid.choice]"
+    )
+    assert ui._enter_alone(["y", "n", "a", "p"]) == (
+        "[prompt.invalid.choice]Enter alone is not an answer: type y, n, a or p.[/prompt.invalid.choice]"
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\nx\nn\n"))  # Enter alone, a wrong key, then no
+    monkeypatch.setattr(ui, "console", Console(  # one that draws colours, whatever the environment says
+        file=io.StringIO(), width=200, force_terminal=True, color_system="standard", no_color=False,
+        legacy_windows=False,
+    ))
+    assert ui.ask_permission(WRITE) == "no"
+
+    def drawn(text: str) -> tuple:
+        """The colour codes right in front of this text and right behind it, as it was printed."""
+        return re.search(r"((?:\x1b\[[0-9;]*m)*)" + re.escape(text) + r"((?:\x1b\[[0-9;]*m)*)", shown()).groups()
+
+    enter_alone, a_wrong_key = drawn(f"{ENTER_ALONE}: type y, n, a or p."), drawn(A_WRONG_KEY)
+    assert enter_alone == a_wrong_key and a_wrong_key != ("", "")
+    assert "prompt.invalid" not in shown()  # the name of the style, in whatever way a console would show it
+
+
+def test_a_request_cannot_name_an_answer_for_enter():
+    """What is asked says what would be done and what may be always allowed, never what Enter answers."""
+    with pytest.raises(TypeError):
+        ApprovalRequest(kind="shell", title="Run ls", preview="ls", default=False)
+    with pytest.raises(TypeError):
+        ApprovalRequest(kind="write", title="Write a.py", preview="x = 2", default=True)
 
 
 # ── Emptying the terminal ────────────────────────────────────────────────────
@@ -734,7 +948,7 @@ def test_a_terminal_that_cannot_be_read_without_line_mode_is_emptied_before_the_
         raise termios.error(25, "Inappropriate ioctl for device")
 
     master, slave = terminal
-    typed(master, b"\n")  # Enter, typed before the question: yes for a file change
+    typed(master, b"y\n")  # typed before the question, which would read it as a yes
     monkeypatch.setattr(termios, "tcgetattr", refuses)
     left = keys_after_each_question(monkeypatch, master, b"p\n")
     assert ui._take() == ("", False, False)

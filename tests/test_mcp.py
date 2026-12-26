@@ -1,12 +1,14 @@
 """MCP: configuration, a real stdio server, approvals, and use through the agent."""
 
+import io
 import json
 import sys
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 
-from terminallm import cli
+from terminallm import cli, mcp_client, ui
 from terminallm.cli import AppState
 from terminallm.config import DEFAULT_CONFIG, config_dir
 from terminallm.mcp_client import McpManager, ServerConfig, load_server_configs, parse_config
@@ -182,6 +184,131 @@ def test_project_server_needs_approval_and_a_changed_command_asks_again(tmp_path
     project_file.write_text(json.dumps({"mcpServers": {"demo": {"command": sys.executable, "args": ["-c", "pass"]}}}))
     changed = AppState(dict(DEFAULT_CONFIG), {}, tmp_path, Permissions(mode="deny", store=PermissionStore(tmp_path)))
     assert any("not approved" in n for n in changed.start_mcp()) and changed.mcp is None
+
+
+def at_the_real_question(monkeypatch, lines: str) -> io.StringIO:
+    """The approval question itself, with an input that is not a terminal and holds these lines.
+    Returns what it prints."""
+    shown = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(lines))
+    monkeypatch.setattr(ui, "console", Console(file=shown, width=200))
+    return shown
+
+
+def test_enter_alone_does_not_start_a_server_proposed_by_a_project(monkeypatch, tmp_path):
+    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"demo": demo_entry()}}))
+    shown = at_the_real_question(monkeypatch, "\n")
+    permissions = Permissions(prompt=ui.ask_permission, store=PermissionStore(tmp_path))
+    state = AppState(dict(DEFAULT_CONFIG), {}, tmp_path, permissions)
+    notes = state.start_mcp()
+    assert state.mcp is None and any("not approved" in n for n in notes)
+    assert shown.getvalue().count("Enter alone is not an answer: type y, n, a or p.") == 1
+    assert permissions.always == set() and PermissionStore(tmp_path).load() == set()
+
+
+def start_with_ctrl_c_pressed(state: AppState) -> list[str]:
+    """The notes of the start. An interruption that goes through fails the test that asked: left
+    to pytest, it would stop the whole run."""
+    try:
+        return state.start_mcp()
+    except KeyboardInterrupt:
+        pytest.fail("Ctrl+C at the question was not taken: it would end the tool with a traceback")
+
+
+def test_ctrl_c_at_the_question_about_a_project_server_refuses_that_server(monkeypatch, tmp_path):
+    """That question comes before the first input line, where no turn is there to be interrupted:
+    the server asked about is not started, nothing is raised and no rule is kept. What the question
+    had kept for the input line still waits for it."""
+    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"demo": demo_entry()}}))
+    shown = io.StringIO()
+    monkeypatch.setattr(ui, "console", Console(file=shown, width=200))
+    asked = []
+
+    def prompt(req):
+        asked.append(req.title)
+        ui.typed_ahead.kept = "typed before the question"  # as the question keeps it, before it asks
+        raise KeyboardInterrupt
+
+    permissions = Permissions(prompt=prompt, store=PermissionStore(tmp_path))
+    state = AppState(dict(DEFAULT_CONFIG), {}, tmp_path, permissions)
+    assert start_with_ctrl_c_pressed(state) == ["MCP server 'demo' from .mcp.json was not started (not approved)."]
+    assert state.mcp is None and len(asked) == 1 and "'demo'" in asked[0]
+    assert permissions.always == set() and PermissionStore(tmp_path).load() == set()
+    assert shown.getvalue() == "\n"  # the line of the question is ended: what is printed next begins a line
+    assert ui.typed_ahead.kept == "typed before the question"
+
+
+def test_ctrl_c_at_the_question_about_one_project_server_leaves_the_others_to_their_own_answer(monkeypatch, tmp_path):
+    """The user's own server, which is not asked about, and the project's servers answered before
+    and after the interrupted question are started or not as each was answered. The manager is one
+    that records: no server is started for this."""
+    write_user_config({"mine": demo_entry()})
+    answers = {"first": "yes", "second": "no", "third": KeyboardInterrupt, "fourth": "yes"}
+    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {name: demo_entry() for name in answers}}))
+    monkeypatch.setattr(ui, "console", Console(file=io.StringIO(), width=200))
+    asked, given = [], []
+
+    class Records:
+        def __init__(self, workdir, on_login=None):
+            pass
+
+        def start(self, configs):
+            given.extend(config.name for config in configs)
+
+        def status(self):
+            return []
+
+        def tools(self):
+            return []
+
+        def close(self):
+            pass
+
+    def prompt(req):
+        name = req.title.split("'")[1]
+        asked.append(name)
+        if answers[name] is KeyboardInterrupt:
+            raise KeyboardInterrupt
+        return answers[name]
+
+    monkeypatch.setattr(mcp_client, "McpManager", Records)
+    state = AppState(dict(DEFAULT_CONFIG), {}, tmp_path, Permissions(prompt=prompt, store=PermissionStore(tmp_path)))
+    assert start_with_ctrl_c_pressed(state) == [
+        "MCP server 'second' from .mcp.json was not started (not approved).",
+        "MCP server 'third' from .mcp.json was not started (not approved).",
+    ]
+    assert asked == ["first", "second", "third", "fourth"] and given == ["mine", "first", "fourth"]
+
+
+def test_an_error_at_the_question_about_a_project_server_is_not_taken_for_a_refusal(tmp_path):
+    """Only an interruption is taken there: anything else that is raised at that question comes
+    out as it is."""
+    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": {"demo": demo_entry()}}))
+
+    def prompt(req):
+        raise RuntimeError("the question could not be asked")
+
+    state = AppState(dict(DEFAULT_CONFIG), {}, tmp_path, Permissions(prompt=prompt, store=PermissionStore(tmp_path)))
+    with pytest.raises(RuntimeError, match="the question could not be asked"):
+        state.start_mcp()
+    assert state.mcp is None
+
+
+def test_enter_alone_does_not_call_an_mcp_tool(monkeypatch, tmp_path):
+    write_user_config({"demo": demo_entry()})
+    state = AppState(dict(DEFAULT_CONFIG), {}, tmp_path, Permissions(prompt=ui.ask_permission))
+    try:
+        assert state.start_mcp() == []
+        shown = at_the_real_question(monkeypatch, "\n")
+        text, is_error = state.toolbox.dispatch("mcp__demo__add", {"a": 1, "b": 2})
+        assert is_error and "Denied by the user. The tool was not called." in text
+        assert shown.getvalue().count("Enter alone is not an answer: type y, n, a or p.") == 1
+        # The letter typed after it is the answer.
+        shown = at_the_real_question(monkeypatch, "\ny\n")
+        assert state.toolbox.dispatch("mcp__demo__add", {"a": 1, "b": 2}) == ("3", False)
+        assert shown.getvalue().count("Enter alone is not an answer") == 1
+    finally:
+        state.close_mcp()
 
 
 def test_no_config_means_no_mcp_and_no_background_thread(tmp_path):

@@ -1,8 +1,11 @@
+import io
 import os
 import sys
 
 import pytest
+from rich.console import Console
 
+from terminallm import ui, web
 from terminallm.tools import (
     MAX_RESULT_CHARS, Permissions, ToolBox, ToolError, shell_always_key,
 )
@@ -157,6 +160,43 @@ def test_user_refusal(tmp_path):
     box = ToolBox(tmp_path, Permissions(prompt=lambda req: "no"))
     text, is_error = box.dispatch("write_file", {"path": "b.txt", "content": "x"})
     assert is_error and "Denied by the user" in text and not (tmp_path / "b.txt").exists()
+
+
+def files_of(folder) -> dict:
+    return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("tool, arguments, refused", [
+    ("write_file", {"path": "new.txt", "content": "x\n"}, "new.txt was not written."),
+    ("write_file", {"path": "a.py", "content": "x = 3\n"}, "a.py was not written."),
+    ("edit_file", {"path": "a.py", "old_string": "y = 2", "new_string": "y = 3"}, "a.py was not modified."),
+    ("run_shell", {"command": "echo ran > ran.txt"}, "The command was not run."),
+    ("run_shell", {"command": "echo ran"}, "The command was not run."),  # one that can be always allowed
+    ("web_fetch", {"url": "https://example.com/page"}, "The page was not fetched."),
+])
+def test_enter_alone_at_the_question_approves_nothing(monkeypatch, box, tool, arguments, refused):
+    """The requests as the tools make them, answered at the real question by an empty line and
+    then the end of input: no kind of request has an answer by default."""
+    shown, fetched = io.StringIO(), []
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n"))
+    monkeypatch.setattr(ui, "console", Console(file=shown, width=200))
+    monkeypatch.setattr(web, "fetch", lambda url, **how: fetched.append(url) or (url, "a page"))  # no network here
+    before = files_of(box.workdir)
+    asking = ToolBox(box.workdir, Permissions(prompt=ui.ask_permission))
+    text, is_error = asking.dispatch(tool, arguments)
+    assert is_error and text == f"Error: Denied by the user. {refused}"
+    assert shown.getvalue().count("Enter alone is not an answer") == 1 and shown.getvalue().count("Allow?") == 2
+    assert files_of(box.workdir) == before and fetched == [] and asking.permissions.always == set()
+
+
+def test_enter_alone_then_the_letter_is_the_answer(monkeypatch, box):
+    shown = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\ny\n"))
+    monkeypatch.setattr(ui, "console", Console(file=shown, width=200))
+    asking = ToolBox(box.workdir, Permissions(prompt=ui.ask_permission))
+    text, is_error = asking.dispatch("write_file", {"path": "new.txt", "content": "x\n"})
+    assert not is_error and (box.workdir / "new.txt").read_text() == "x\n"
+    assert shown.getvalue().count("Enter alone is not an answer: type y, n, a or p.") == 1
 
 
 def test_shell_always_key():
