@@ -102,6 +102,8 @@ terminallm
 | Type `/co` then Tab | Completion menu (`/compact`, `/config`) |
 | Type `explain @ca` then Tab | Completes to `@calc.py`; sending shows "Attached calc.py" |
 | Alt+Enter | New line in the same message |
+| Up-arrow at an empty prompt, in a second session | The last line typed in the first session comes back: `/exit` if that is how you left it, and the line before it at the next up-arrow. `ls -l ~/.terminallm/input_history` (macOS, Linux) begins with `-rw-------` |
+| Quit. Set `"memory_enabled": false` in `~/.terminallm/config.json`, start, type a line, quit, start again, up-arrow | Nothing comes back, and `~/.terminallm/input_history` holds what it held before: the line typed with memory off is not in it. Then set `"memory_enabled"` back to `true` (it is read when a session starts): while it is false no conversation is saved, so `--continue` and `--resume` only offer older ones |
 | Ask for a long essay; while it is written, type `and now a shorter one` and Enter (macOS, Linux) | When the essay ends: `Typed ahead, sent now:`, the line, and the model answers it. While you typed, your keys showed up in the essay: expected |
 | Ask for a long essay; while it is written, type two lines, each with Enter | When the essay ends both are in the input line, under `Typed ahead and not sent: several lines make one message`. Enter sends them as one message |
 | Ask for a long essay; while it is written, type `/clear` and Enter | The essay stays on screen and `/clear` waits in the input line under `a command is not run by itself`. Enter runs it |
